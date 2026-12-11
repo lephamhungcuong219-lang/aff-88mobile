@@ -19,7 +19,7 @@ yet), each in two forms:
 plus a speaking-style instruction for Gemini TTS.
 
 The script checks every answer and sends the problems back to Gemini (same
-conversation) to fix, up to ANSWER_ATTEMPTS times:
+conversation) to fix, up to ANSWER_ATTEMPTS times (GEMINI_ANSWER_ATTEMPTS wins; the app sets 1):
     - spoken length fits the video: TARGET_FILL of duration x --rate syllables,
       between MIN_FILL and MAX_FILL
     - every segment's text fits a subtitle line (MAX_SEGMENT_CHARS)
@@ -30,10 +30,17 @@ conversation) to fix, up to ANSWER_ATTEMPTS times:
 
 Style: energetic sales voice, "mình" (speaker) - "bạn" (viewer).
 
+A video that still breaks the rules does not stop the others: they are written, then the
+run fails with E_INVALID_ANSWER. With --continue (the app, see continuation.py) the next run
+keeps the videos already accepted for the same request and sends the problems of the others
+back in their conversation (voiceover_continue.json). A failed run reports how many videos
+are accepted ("salvage:" line); --salvage writes voiceover.json with only those, no Gemini call.
+
 Files (next to reorder.json unless --output):
     voiceover.json               the voice-over of every video (with --video, only
                                  those videos are replaced, the others are kept)
     gem_voiceover_response.json  raw Gemini responses of every attempt
+    voiceover_continue.json      last answer + problems of the videos that failed (for --continue)
 
 Environment: GEMINI_API_KEY (required), GEMINI_MODEL (optional).
 
@@ -57,10 +64,14 @@ try:  # python -m post_process.gemini_voiceover
     from post_process.gemini_errors import E_AUTH, E_INVALID_ANSWER, E_UNEXPECTED, GeminiError, format_error
     from post_process.gemini_reorder import (DEFAULT_MODEL, KEY_PLACEHOLDER, MAX_INLINE_BYTES,
                                              ReorderError, call_gemini, extract_answer, write_json)
+    from post_process.continuation import answer_attempts, fingerprint, load_state, report_salvage, save_state
+    from post_process.errors import E_NO_GOOD_VIDEOS
 except ImportError:  # python post_process/gemini_voiceover.py
     from gemini_errors import E_AUTH, E_INVALID_ANSWER, E_UNEXPECTED, GeminiError, format_error
     from gemini_reorder import (DEFAULT_MODEL, KEY_PLACEHOLDER, MAX_INLINE_BYTES,
                                 ReorderError, call_gemini, extract_answer, write_json)
+    from continuation import answer_attempts, fingerprint, load_state, report_salvage, save_state
+    from errors import E_NO_GOOD_VIDEOS
 
 DEFAULT_RATE = 4.4        # Vietnamese syllables per second when gemini_tts reads a whole video in one
                           # request: ~3.8 (Zephyr, Laomedeia) to ~4.5 (Puck); gemini_tts speeds up
@@ -69,7 +80,7 @@ TARGET_FILL = 0.95        # the voice must fill the video from start to end (no 
 MIN_FILL, MAX_FILL = 0.85, 1.08  # gemini_tts stretches pauses / speeds up slightly to fit exactly
 MAX_SEGMENT_CHARS = 36    # one subtitle line
 CLIP_FPS = 4              # proxy frames per second Gemini looks at
-ANSWER_ATTEMPTS = 3
+ANSWER_ATTEMPTS = answer_attempts(3)
 
 PROMPT = """\
 Bạn là copywriter viết lời thoại cho video bán hàng ngắn trên TikTok/Douyin, thị trường Việt Nam.
@@ -276,12 +287,24 @@ def find_problems(answer: dict, limits: dict) -> list[str]:
 
 
 def write_voiceover(model: str, video: dict, proxy: Path, rate: float, limits: dict,
-                    api_key: str, body: dict, attempts_log: list) -> dict:
-    """Ask Gemini for one video, feeding problems back; return the checked voice-over."""
+                    api_key: str, body: dict, attempts_log: list, request: str,
+                    carried: dict | None, state: dict) -> dict:
+    """Ask Gemini for one video, feeding problems back; return the checked voice-over.
+
+    `carried`: the last answer of the previous run for this video (--continue). The last answer
+    of a failed video is left in state[str(index)] for the next run; an accepted one removes it.
+    """
     index = video.get("video_index")
     problems: list[str] = []
-    for attempt in range(1, ANSWER_ATTEMPTS + 1):
-        log(f"Video {index}: calling {model} (attempt {attempt}/{ANSWER_ATTEMPTS})")
+    done = 0
+    if carried:
+        done = int(carried.get("attempts") or 0)
+        problems = list(carried.get("problems") or [])
+        body["contents"] = body["contents"][:1] + [carried["model_turn"],
+                                                   {"role": "user", "parts": [{"text": carried["fix_prompt"]}]}]
+        log(f"Video {index}: continuing the previous answer ({done} so far): sending its problems back")
+    for attempt in range(done + 1, done + ANSWER_ATTEMPTS + 1):
+        log(f"Video {index}: calling {model} (answer {attempt}, {attempt - done}/{ANSWER_ATTEMPTS} in this run)")
         entry = {"video_index": index, "attempt": attempt, "accepted": False}
         try:
             response = call_gemini(body, model, api_key)
@@ -295,10 +318,13 @@ def write_voiceover(model: str, video: dict, proxy: Path, rate: float, limits: d
             problems = [str(exc)]
             attempts_log.append({**entry, "problems": problems})
             log(problems[0])
+            state.pop(str(index), None)  # nothing to correct: the next run asks again from scratch
+            body["contents"] = body["contents"][:1]
             continue
         problems = find_problems(answer, limits)
         if not problems:
             attempts_log.append({**entry, "accepted": True, "problems": []})
+            state.pop(str(index), None)
             segments = [{"text": str(s["text"]).strip(), "spoken": str(s["spoken"]).strip()}
                         for s in answer["segments"]]
             total = sum(syllables(s["spoken"]) for s in segments)
@@ -316,13 +342,16 @@ def write_voiceover(model: str, video: dict, proxy: Path, rate: float, limits: d
                 "rate": rate,
                 "estimated_speech_s": round(total / rate, 2),
                 "segments": segments,
+                "request": request,
             }
         log(f"Video {index}: " + "; ".join(problems))
         fix = FIX_PROMPT.format(problems="\n".join(f"- {p}" for p in problems), **limits)
         attempts_log.append({**entry, "problems": problems, "fix_prompt": fix})
+        state[str(index)] = {"request": request, "attempts": attempt, "model_turn": model_turn,
+                             "fix_prompt": fix, "problems": problems}
         body["contents"] = body["contents"][:1] + [model_turn, {"role": "user", "parts": [{"text": fix}]}]
-    raise ReorderError(f"Video {index}: no valid voice-over after {ANSWER_ATTEMPTS} attempts: "
-                       f"{'; '.join(problems)}", E_INVALID_ANSWER)
+    raise ReorderError(f"Video {index}: no valid voice-over after {ANSWER_ATTEMPTS} attempt(s) in this run: "
+                       f"{'; '.join(problems)}", E_INVALID_ANSWER, video=index)
 
 
 def main() -> int:
@@ -334,12 +363,17 @@ def main() -> int:
     parser.add_argument("--rate", type=float, default=DEFAULT_RATE,
                         help=f"Speaking rate in syllables per second (default {DEFAULT_RATE})")
     parser.add_argument("--dry-run", action="store_true", help="Write the requests (without video data), do not call Gemini")
+    parser.add_argument("--continue", dest="resume", action="store_true",
+                        help="Keep the videos already accepted and fix the others from their last answer")
+    parser.add_argument("--salvage", action="store_true",
+                        help="No Gemini call: keep only the videos already accepted, drop the others")
     args = parser.parse_args()
 
     reorder = args.reorder_json.expanduser().resolve()
     proxy_dir = args.proxy_dir.expanduser().resolve()
     output = (args.output.expanduser().resolve() if args.output else reorder.with_name("voiceover.json"))
     response_file = output.with_name("gem_voiceover_response.json")
+    state_file = output.with_name("voiceover_continue.json")
     model = os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
 
     try:
@@ -382,32 +416,82 @@ def main() -> int:
         if not api_key or api_key == KEY_PLACEHOLDER:
             raise ReorderError("GEMINI_API_KEY is not set (fill it in .env, then recreate the container)", E_AUTH)
 
-        # Keep the voice-overs of videos not regenerated in this run.
+        # Keep the voice-overs of videos not regenerated in this run (--video), and with --continue
+        # also the videos already accepted for exactly the same request.
         existing = {}
-        if args.video and output.is_file():
+        if (args.video or args.resume or args.salvage) and output.is_file():
             try:
                 existing = {v["video_index"]: v for v in json.loads(output.read_text(encoding="utf-8")).get("videos", [])}
             except (OSError, json.JSONDecodeError, KeyError, TypeError):
                 existing = {}
-
+        state = load_state(state_file).get("videos", {}) if args.resume else {}
+        if not isinstance(state, dict):
+            state = {}
+        requests = {v["video_index"]: fingerprint(b) for v, _, _, b in jobs}
+        if args.salvage:
+            kept = {k: v for k, v in existing.items() if requests.get(k) == v.get("request")}
+            if not kept:
+                raise ReorderError("Nothing to keep: no accepted voice-over for this plan", E_NO_GOOD_VIDEOS)
+            log(f"Keeping the voice-overs of videos {sorted(kept)}; left out: {sorted(set(requests) - set(kept))}")
+            write_json(output, {**json.loads(output.read_text(encoding="utf-8")),
+                                "videos": [kept[k] for k in sorted(kept)]})
+            print(f"json:{output}")
+            return 0
+        if args.resume:
+            kept = [k for k, r in requests.items() if existing.get(k, {}).get("request") == r]
+            if kept:
+                log(f"Videos {kept}: already accepted in the previous run, kept")
+            jobs = [j for j in jobs if j[0]["video_index"] not in kept]
+        else:
+            for k in requests:
+                existing.pop(k, None)
         attempts_log: list = []
+        if args.resume:
+            attempts_log = load_state(response_file).get("attempts") or []
         results = dict(existing)
+        failed: list[int] = []
+        last_error: ReorderError | None = None
+
+        def save() -> None:
+            write_json(response_file, {"model": model, "attempts": attempts_log})
+            save_state(state_file, {"videos": state}) if state else state_file.unlink(missing_ok=True)
+            write_json(output, {
+                "model": model,
+                "product": plan.get("product", ""),
+                "style": {"tone": "năng động, bán hàng", "speaker": "mình", "viewer": "bạn"},
+                "rate": args.rate,
+                "videos": [results[k] for k in sorted(results)],
+            })
+
         try:
             for video, proxy, limits, body in jobs:
-                result = write_voiceover(model, video, proxy, args.rate, limits, api_key, body, attempts_log)
-                results[result["video_index"]] = result
-                log(f"Video {result['video_index']}: {len(result['segments'])} segments, {result['syllables']} "
+                index = video["video_index"]
+                request = requests[index]
+                carried = state.get(str(index))
+                if carried and (carried.get("request") != request or not carried.get("model_turn")):
+                    carried = None
+                if not carried:
+                    state.pop(str(index), None)
+                results.pop(index, None)
+                try:
+                    result = write_voiceover(model, video, proxy, args.rate, limits, api_key, body,
+                                             attempts_log, request, carried, state)
+                except ReorderError as exc:
+                    if exc.code != E_INVALID_ANSWER:
+                        raise
+                    log(str(exc))
+                    failed.append(index)
+                    last_error = exc
+                    continue
+                results[index] = result
+                log(f"Video {index}: {len(result['segments'])} segments, {result['syllables']} "
                     f"syllables, ~{result['estimated_speech_s']}s of speech for {result['duration']:.1f}s of video")
         finally:
-            write_json(response_file, {"model": model, "attempts": attempts_log})
-
-        write_json(output, {
-            "model": model,
-            "product": plan.get("product", ""),
-            "style": {"tone": "năng động, bán hàng", "speaker": "mình", "viewer": "bạn"},
-            "rate": args.rate,
-            "videos": [results[k] for k in sorted(results)],
-        })
+            save()
+        if failed:
+            report_salvage(sum(1 for k, r in requests.items() if results.get(k, {}).get("request") == r), len(requests))
+            raise ReorderError(f"No valid voice-over for videos {failed}: {last_error}", E_INVALID_ANSWER,
+                               videos=", ".join(map(str, failed)))
     except ReorderError as exc:
         print(format_error("gemini_voiceover", exc), file=sys.stderr)
         print("fail")

@@ -2,10 +2,24 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "media-viewer",
+      "name": "api",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--dir", "apps/media-viewer", "start"],
-      "port": 3000
+      "runtimeArgs": [
+        "--dir",
+        "apps/api",
+        "start"
+      ],
+      "port": 4000
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "apps/web",
+        "start"
+      ],
+      "port": 3001
     }
   ]
 }

@@ -137,7 +137,7 @@ def caption_part(scenes: list[dict], captions: dict) -> list[str]:
             + ": xem lại đoạn này có còn chữ Trung không."]
 
 
-def build_report(tts_file: Path, final_dir: Path) -> str:
+def build_report(tts_file: Path, final_dir: Path, prefix: str = "") -> str:
     folder = tts_file.parent
     tts, plan, stats = read_json(tts_file), read_json(folder / "reorder.json"), read_json(folder / "stats.json")
     captions = read_json(folder / "clean" / "captions.json")
@@ -148,7 +148,7 @@ def build_report(tts_file: Path, final_dir: Path) -> str:
         index = video["video_index"]
         planned = plans.get(index, {})
         scenes = planned.get("scenes", [])
-        files = sorted(final_dir.glob(f"*video_{index}.mp4"))
+        files = sorted(final_dir.glob(f"{prefix or '*'}video_{index}.mp4"))
         warnings: list[str] = []
         duration = (length_of(files[0]) if files else None) or video.get("video_duration") or 0
 
@@ -186,11 +186,11 @@ def build_report(tts_file: Path, final_dir: Path) -> str:
     return "\n".join(head) + "\n\n" + "\n\n".join(sections) + "\n"
 
 
-def write_report(tts_file: Path, final_dir: Path) -> Path:
+def write_report(tts_file: Path, final_dir: Path, prefix: str = "") -> Path:
     """Write final_dir/stats.txt (UTF-8 with BOM and CRLF: opens correctly in any Notepad)."""
     path = final_dir / FILE_NAME
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(build_report(tts_file, final_dir).replace("\n", "\r\n").encode("utf-8-sig"))
+    tmp.write_bytes(build_report(tts_file, final_dir, prefix).replace("\n", "\r\n").encode("utf-8-sig"))
     tmp.replace(path)
     return path
 

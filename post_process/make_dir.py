@@ -22,12 +22,18 @@ import os
 import sys
 from pathlib import Path
 
+try:  # python -m post_process.make_dir
+    from post_process.errors import E_DISK, error_lines
+except ImportError:  # python post_process/make_dir.py
+    from errors import E_DISK, error_lines
+
 SUBDIRS = ("input", "output", "temp")
 
 
 def fail(reason: str) -> int:
-    """Report a failure: reason to stderr, 'fail' to stdout."""
-    print(f"[make_dir] {reason}", file=sys.stderr)
+    """Report a failure (E_DISK, see errors.py) to stderr, 'fail' to stdout."""
+    for line in error_lines("make_dir", OSError(reason)):
+        print(line, file=sys.stderr)
     print("fail")
     return 1
 

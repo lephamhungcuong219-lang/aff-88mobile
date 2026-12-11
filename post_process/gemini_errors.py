@@ -1,47 +1,34 @@
-"""Shared error codes for the scripts that call Gemini.
+"""Gemini / HTTP errors for the scripts that call Gemini, on top of errors.py (codes, two-line error output).
 
-Every failure is written to stderr as ONE line:
+Every failure is written to stderr by format_error() as the two lines described in errors.py:
 
-    [<script>] <CODE>: <message>
+    error:E_QUOTA_DAILY {"retry_after": 1651}
+    [gemini_tts] E_QUOTA_DAILY: ... retry_after=1651s
 
-<CODE> is one of the constants below, so a workflow can filter by it, e.g. in n8n:
-    {{ ($json.stderr.match(/\\] (E_[A-Z_]+):/) || [])[1] }}
-
-    E_QUOTA_DAILY     daily request limit of the model reached: no retry, stops at once.
-                      The message ends with "retry_after=<seconds>s" when Google says it.
-    E_RATE_LIMIT      per-minute limit still hit after all retries
-    E_AUTH            API key missing/invalid or not allowed (HTTP 401/403, or no key)
-    E_BAD_REQUEST     request refused (HTTP 400/404/...: wrong model name, bad input)
-    E_SERVER          Gemini server error (HTTP 5xx) after all retries
-    E_NETWORK         Gemini not reachable (connection error, timeout) after all retries
-    E_NO_OUTPUT       Gemini answered without the expected content (no audio, empty answer)
-    E_INVALID_ANSWER  Gemini's answer broke the rules after all correction attempts
-    E_TOO_LONG        the voice does not fit in the video even at the maximum speed-up
-    E_INPUT           missing or invalid input file / argument
-    E_UNEXPECTED      anything else (a bug)
+E_QUOTA_DAILY: daily request limit of the model reached: no retry, stops at once. The message ends with
+"retry_after=<seconds>s" when Google says it (apps/api reads it to rest the Acme key).
 """
 
 import re
 
-E_QUOTA_DAILY = "E_QUOTA_DAILY"
-E_RATE_LIMIT = "E_RATE_LIMIT"
-E_AUTH = "E_AUTH"
-E_BAD_REQUEST = "E_BAD_REQUEST"
-E_SERVER = "E_SERVER"
-E_NETWORK = "E_NETWORK"
-E_NO_OUTPUT = "E_NO_OUTPUT"
-E_INVALID_ANSWER = "E_INVALID_ANSWER"
-E_TOO_LONG = "E_TOO_LONG"
-E_INPUT = "E_INPUT"
-E_UNEXPECTED = "E_UNEXPECTED"
+try:  # python -m post_process.<script>
+    from post_process.errors import (E_AUTH, E_BAD_REQUEST, E_INPUT, E_INVALID_ANSWER, E_NETWORK, E_NO_OUTPUT,
+                                     E_QUOTA_DAILY, E_RATE_LIMIT, E_SERVER, E_TOO_LONG, E_UNEXPECTED, ScriptError,
+                                     error_lines)
+except ImportError:  # python post_process/<script>.py
+    from errors import (E_AUTH, E_BAD_REQUEST, E_INPUT, E_INVALID_ANSWER, E_NETWORK, E_NO_OUTPUT, E_QUOTA_DAILY,
+                        E_RATE_LIMIT, E_SERVER, E_TOO_LONG, E_UNEXPECTED, ScriptError, error_lines)
+
+__all__ = ["E_AUTH", "E_BAD_REQUEST", "E_INPUT", "E_INVALID_ANSWER", "E_NETWORK", "E_NO_OUTPUT", "E_QUOTA_DAILY",
+           "E_RATE_LIMIT", "E_SERVER", "E_TOO_LONG", "E_UNEXPECTED", "GeminiError", "format_error", "http_error",
+           "is_daily_quota", "parse_retry_after", "short_message"]
 
 
-class GeminiError(Exception):
-    """A failure with an error code and a human-readable reason."""
+class GeminiError(ScriptError):
+    """A failure with an error code (errors.py) and a reason for the log.
+    Positional code for the existing call sites: GeminiError(message, E_AUTH)."""
 
-    def __init__(self, message: str, code: str = E_INPUT) -> None:
-        super().__init__(message)
-        self.code = code
+    default_code = E_INPUT
 
 
 def parse_retry_after(detail: str) -> float | None:
@@ -74,15 +61,16 @@ def http_error(status: int, detail: str, service: str) -> GeminiError:
         if is_daily_quota(detail):
             wait = parse_retry_after(detail)
             suffix = f"; retry_after={wait:.0f}s" if wait is not None else ""
-            return GeminiError(f"{service}: daily limit reached: {message}{suffix}", E_QUOTA_DAILY)
-        return GeminiError(f"{service}: rate limit still hit after retries: {message}", E_RATE_LIMIT)
+            return GeminiError(f"{service}: daily limit reached: {message}{suffix}", E_QUOTA_DAILY,
+                               service=service, retry_after=round(wait) if wait is not None else None)
+        return GeminiError(f"{service}: rate limit still hit after retries: {message}", E_RATE_LIMIT, service=service)
     if status in (401, 403):
-        return GeminiError(f"{service}: HTTP {status}: {message}", E_AUTH)
+        return GeminiError(f"{service}: HTTP {status}: {message}", E_AUTH, service=service, status=status)
     if status >= 500:
-        return GeminiError(f"{service}: HTTP {status} after retries: {message}", E_SERVER)
-    return GeminiError(f"{service}: HTTP {status}: {message}", E_BAD_REQUEST)
+        return GeminiError(f"{service}: HTTP {status} after retries: {message}", E_SERVER, service=service, status=status)
+    return GeminiError(f"{service}: HTTP {status}: {message}", E_BAD_REQUEST, service=service, status=status)
 
 
-def format_error(script: str, error: Exception) -> str:
-    code = getattr(error, "code", E_UNEXPECTED)
-    return f"[{script}] {code}: {error}"
+def format_error(script: str, error: BaseException) -> str:
+    """The two error lines of errors.py, joined: print(format_error(...), file=sys.stderr)."""
+    return "\n".join(error_lines(script, error))

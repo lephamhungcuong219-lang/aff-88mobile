@@ -1,0 +1,423 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  HttpCode,
+  Inject,
+  NotFoundException,
+  Param,
+  ParseIntPipe,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+  Res,
+  UnauthorizedException,
+  UseGuards,
+} from "@nestjs/common";
+import type { Request, Response } from "express";
+import type { RunStatus } from "@media/shared";
+import { AuthService } from "../auth/auth.service.js";
+import { BillingService } from "../billing/billing.service.js";
+import { SettingsService } from "../billing/settings.service.js";
+import { clearCookie, clientIp, intOrNull, obj, setCookie } from "../common/http.js";
+import { APP_CONFIG, type AppConfig } from "../config/config.js";
+import { AcmeKeysService } from "../profiles/acme-keys.service.js";
+import { ProfilesService } from "../profiles/profiles.service.js";
+import { RetentionService } from "../retention/retention.service.js";
+import { RunsRepository } from "../runs/runs.repository.js";
+import { RunsService } from "../runs/runs.service.js";
+import { ADMIN_COOKIE, AdminGuard, adminCookieValue, safeEqual } from "./admin.guard.js";
+import { AdminService } from "./admin.service.js";
+
+const RUN_STATUSES: RunStatus[] = ["queued", "running", "success", "failed", "cancelled", "interrupted"];
+
+function page(q: { limit?: string; offset?: string }, max = 200) {
+  return { limit: Math.min(Math.max(Number(q.limit) || 50, 1), max), offset: Math.max(Number(q.offset) || 0, 0) };
+}
+
+function note(body: Record<string, unknown>): string | null {
+  return typeof body.note === "string" && body.note.trim() ? body.note.trim().slice(0, 500) : null;
+}
+
+function dateOrNull(raw: unknown, field: string): Date | null {
+  if (raw === null || raw === undefined || raw === "") return null;
+  const d = new Date(String(raw));
+  if (Number.isNaN(d.getTime())) throw new BadRequestException(`${field} không hợp lệ`);
+  return d;
+}
+
+/** Đăng nhập trang admin (không qua AdminGuard). */
+@Controller("api/acmeemca/kratos")
+export class AdminSessionController {
+  constructor(
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
+    private readonly admin: AdminService,
+  ) {}
+
+  @Post("login")
+  @HttpCode(200)
+  async login(@Body() body: unknown, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const token = this.config.adminToken;
+    if (!token) throw new NotFoundException(); // chưa đặt ADMIN_TOKEN: làm như không có trang này
+    const given = obj(body).token;
+    if (typeof given !== "string" || !safeEqual(given.trim(), token)) {
+      await this.admin.audit("login_failed", null, {}, clientIp(req));
+      throw new UnauthorizedException("Sai mã truy cập");
+    }
+    setCookie(res, ADMIN_COOKIE, adminCookieValue(token), { maxAgeS: 12 * 3600, secure: this.config.auth.cookieSecure });
+    await this.admin.audit("login", null, {}, clientIp(req));
+    return { ok: true };
+  }
+
+  @Post("logout")
+  @HttpCode(200)
+  logout(@Res({ passthrough: true }) res: Response) {
+    clearCookie(res, ADMIN_COOKIE);
+    return { ok: true };
+  }
+}
+
+/**
+ * Backdoor cho dev: xem / sửa mọi dữ liệu người dùng. Mọi thao tác thay đổi dữ liệu ghi vào admin_audit.
+ */
+@Controller("api/acmeemca/kratos")
+@UseGuards(AdminGuard)
+export class AdminController {
+  constructor(
+    private readonly admin: AdminService,
+    private readonly auth: AuthService,
+    private readonly billing: BillingService,
+    private readonly settings: SettingsService,
+    private readonly profiles: ProfilesService,
+    private readonly acmeKeys: AcmeKeysService,
+    private readonly runs: RunsService,
+    private readonly runsRepo: RunsRepository,
+    private readonly retention: RetentionService,
+  ) {}
+
+  private log(req: Request, action: string, target: string | null, detail: Record<string, unknown> = {}) {
+    return this.admin.audit(action, target, detail, clientIp(req));
+  }
+
+  @Get("session")
+  session() {
+    return { ok: true };
+  }
+
+  @Get("overview")
+  overview() {
+    return this.admin.overview();
+  }
+
+  // ----- Người dùng -----
+
+  @Get("users")
+  users(@Query() q: { q?: string; limit?: string; offset?: string }) {
+    return this.admin.users({ q: q.q, ...page(q) });
+  }
+
+  @Get("users/:id")
+  user(@Param("id", ParseIntPipe) id: number) {
+    return this.admin.user(id);
+  }
+
+  /** Body: name, status (active|disabled), note, preferredKeys, termsAccepted, createdAt. */
+  @Patch("users/:id")
+  async updateUser(@Param("id", ParseIntPipe) id: number, @Body() body: unknown, @Req() req: Request) {
+    await this.admin.updateUser(id, obj(body));
+    await this.log(req, "user.update", `user:${id}`, obj(body));
+    return this.admin.user(id);
+  }
+
+  /** Cấp (+) / thu hồi (−) credit. Body: { pool: "paid" | "free", amount, note }. */
+  @Post("users/:id/credits")
+  @HttpCode(200)
+  async credits(@Param("id", ParseIntPipe) id: number, @Body() raw: unknown, @Req() req: Request) {
+    const body = obj(raw);
+    const pool = body.pool === "free" ? "free" : body.pool === "paid" ? "paid" : null;
+    const amount = intOrNull(body.amount);
+    if (!pool || amount === null) throw new BadRequestException("Cần pool (paid | free) và amount (số nguyên, âm = thu hồi)");
+    const reason = note(body);
+    if (!reason) throw new BadRequestException("Cần ghi chú lý do");
+    await this.admin.userRow(id);
+    const wallet = await this.billing.adjust(id, pool, amount, reason);
+    await this.log(req, amount > 0 ? "credits.grant" : "credits.revoke", `user:${id}`, { pool, amount, note: reason });
+    return wallet;
+  }
+
+  /** Đặt số lượt miễn phí tuần đầu đã dùng. Body: { used }. */
+  @Post("users/:id/free-videos")
+  @HttpCode(200)
+  async freeVideos(@Param("id", ParseIntPipe) id: number, @Body() raw: unknown, @Req() req: Request) {
+    const used = intOrNull(obj(raw).used);
+    if (used === null) throw new BadRequestException("Cần used");
+    const wallet = await this.billing.setFreeVideosUsed(id, used);
+    await this.log(req, "free_videos.set", `user:${id}`, { used });
+    return wallet;
+  }
+
+  /** Cấp lại 50.000đ credit miễn phí tuần này ngay. */
+  @Post("users/:id/weekly-reset")
+  @HttpCode(200)
+  async weeklyReset(@Param("id", ParseIntPipe) id: number, @Req() req: Request) {
+    const wallet = await this.billing.forceWeeklyReset(id);
+    await this.log(req, "weekly.reset", `user:${id}`);
+    return wallet;
+  }
+
+  /** Gói dung lượng: { days } cộng từ bây giờ, { until } đặt thẳng, { until: null } gỡ gói. Không trừ credit. */
+  @Post("users/:id/storage-pack")
+  @HttpCode(200)
+  async storagePack(@Param("id", ParseIntPipe) id: number, @Body() raw: unknown, @Req() req: Request) {
+    const body = obj(raw);
+    const days = intOrNull(body.days);
+    const until = days !== null ? new Date(Date.now() + days * 86_400_000) : dateOrNull(body.until, "until");
+    const wallet = await this.billing.setPackUntil(id, until);
+    await this.log(req, "storage_pack.set", `user:${id}`, { until: until?.toISOString() ?? null });
+    return wallet;
+  }
+
+  /** Vào tài khoản người dùng: mở phiên của người đó trên trình duyệt đang dùng (cookie acme_sid). */
+  @Post("users/:id/impersonate")
+  @HttpCode(200)
+  async impersonate(@Param("id", ParseIntPipe) id: number, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    const user = await this.admin.userRow(id);
+    if (user.status !== "active") throw new BadRequestException("Tài khoản đang bị khoá");
+    await this.auth.createSession(id, req, res, "admin");
+    await this.log(req, "user.impersonate", `user:${id}`);
+    return { ok: true };
+  }
+
+  @Post("users/:id/sessions/revoke")
+  @HttpCode(200)
+  async revokeAll(@Param("id", ParseIntPipe) id: number, @Req() req: Request) {
+    const revoked = await this.admin.revokeSessions(id);
+    await this.log(req, "sessions.revoke_all", `user:${id}`, { revoked });
+    return { revoked };
+  }
+
+  @Delete("sessions/:id")
+  async revokeSession(@Param("id", ParseIntPipe) id: number, @Req() req: Request) {
+    await this.admin.revokeSession(id);
+    await this.log(req, "session.revoke", `session:${id}`);
+    return { ok: true };
+  }
+
+  // ----- Key / token -----
+
+  @Put("users/:id/keys/:key")
+  async setUserKey(@Param("id", ParseIntPipe) id: number, @Param("key") key: string, @Body() body: unknown, @Req() req: Request) {
+    await this.admin.userRow(id);
+    const profile = await this.profiles.setKey(id, key, body);
+    await this.log(req, "user_key.set", `user:${id}`, { key });
+    return profile;
+  }
+
+  @Delete("users/:id/keys/:key")
+  async deleteUserKey(@Param("id", ParseIntPipe) id: number, @Param("key") key: string, @Req() req: Request) {
+    await this.admin.userRow(id);
+    const profile = await this.profiles.deleteKey(id, key);
+    await this.log(req, "user_key.delete", `user:${id}`, { key });
+    return profile;
+  }
+
+  // ----- Kho key của Acme (nhiều key mỗi loại, xoay vòng) -----
+
+  @Get("acme-keys")
+  async acmeKeyList() {
+    return { items: await this.acmeKeys.list(), ready: await this.acmeKeys.ready() };
+  }
+
+  /** Body: { kind: "apifyToken" | "geminiApiKey", value, label? }. */
+  @Post("acme-keys")
+  async addAcmeKey(@Body() body: unknown, @Req() req: Request) {
+    const b = obj(body);
+    const key = await this.acmeKeys.add(b);
+    await this.log(req, "acme_key.add", `acme_key:${key.id}`, { kind: key.kind, hint: key.hint, label: key.label });
+    return key;
+  }
+
+  /** Body: { label?, enabled?, reset? } — reset: bỏ trạng thái hỏng / nghỉ để dùng lại ngay. */
+  @Patch("acme-keys/:id")
+  async updateAcmeKey(@Param("id", ParseIntPipe) id: number, @Body() body: unknown, @Req() req: Request) {
+    const b = obj(body);
+    const key = await this.acmeKeys.update(id, b);
+    await this.log(req, "acme_key.update", `acme_key:${id}`, { label: b.label, enabled: b.enabled, reset: b.reset });
+    return key;
+  }
+
+  @Delete("acme-keys/:id")
+  async deleteAcmeKey(@Param("id", ParseIntPipe) id: number, @Req() req: Request) {
+    await this.acmeKeys.remove(id);
+    await this.log(req, "acme_key.delete", `acme_key:${id}`, {});
+    return { ok: true };
+  }
+
+  // ----- Run / video thành phẩm -----
+
+  /** `userId`: id người dùng, hoặc "legacy" cho run cũ không gắn tài khoản. */
+  @Get("runs")
+  listRuns(@Query() q: { userId?: string; status?: string; limit?: string; offset?: string }) {
+    const userId = q.userId === "legacy" ? "legacy" : (intOrNull(q.userId) ?? undefined);
+    const status = RUN_STATUSES.find((s) => s === q.status);
+    return this.runsRepo.list({ ...page(q), status, userId });
+  }
+
+  @Get("runs/:id")
+  run(@Param("id", ParseIntPipe) id: number) {
+    return this.runs.get(id, null);
+  }
+
+  @Get("runs/:id/videos")
+  videos(@Param("id", ParseIntPipe) id: number) {
+    return this.runs.videos(id, null);
+  }
+
+  @Get("runs/:id/storage")
+  storage(@Param("id", ParseIntPipe) id: number) {
+    return this.runs.storage(id, null);
+  }
+
+  /** Gán run (cả chuỗi dùng chung thư mục job) cho người dùng. Body: { userId | null }. */
+  @Post("runs/:id/assign")
+  @HttpCode(200)
+  async assign(@Param("id", ParseIntPipe) id: number, @Body() raw: unknown, @Req() req: Request) {
+    const body = obj(raw);
+    const userId = body.userId === null ? null : intOrNull(body.userId);
+    if (userId === null && body.userId !== null) throw new BadRequestException("Cần userId (hoặc null)");
+    await this.admin.assignRun(id, userId);
+    await this.log(req, "run.assign", `run:${id}`, { userId });
+    return this.runs.get(id, null);
+  }
+
+  /** Đặt hạn lưu video. Body: { until | null } (null = theo mặc định 7 / 30 ngày). */
+  @Post("runs/:id/keep-until")
+  @HttpCode(200)
+  async keepUntil(@Param("id", ParseIntPipe) id: number, @Body() raw: unknown, @Req() req: Request) {
+    const until = dateOrNull(obj(raw).until, "until");
+    await this.admin.setKeepUntil(id, until);
+    await this.log(req, "run.keep_until", `run:${id}`, { until: until?.toISOString() ?? null });
+    return this.runs.get(id, null);
+  }
+
+  @Post("runs/:id/refund")
+  @HttpCode(200)
+  async refund(@Param("id", ParseIntPipe) id: number, @Body() raw: unknown, @Req() req: Request) {
+    const reason = note(obj(raw));
+    await this.billing.refundRun(id, reason);
+    await this.log(req, "run.refund", `run:${id}`, { note: reason });
+    return this.runs.get(id, null);
+  }
+
+  @Post("runs/:id/cancel")
+  @HttpCode(200)
+  async cancel(@Param("id", ParseIntPipe) id: number, @Req() req: Request) {
+    const run = await this.runs.cancel(id, null);
+    await this.log(req, "run.cancel", `run:${id}`);
+    return run;
+  }
+
+  @Post("runs/:id/clean")
+  @HttpCode(200)
+  async clean(@Param("id", ParseIntPipe) id: number, @Req() req: Request) {
+    const result = await this.runs.clean(id, null);
+    await this.log(req, "run.clean", `run:${id}`, { ...result });
+    return result;
+  }
+
+  /** Xoá file (cả video final) nhưng giữ bản ghi run và giao dịch. */
+  @Post("runs/:id/delete-files")
+  @HttpCode(200)
+  async deleteFiles(@Param("id", ParseIntPipe) id: number, @Req() req: Request) {
+    const result = await this.runs.deleteFiles(id);
+    await this.log(req, "run.delete_files", `run:${id}`, { ...result });
+    return result;
+  }
+
+  @Delete("runs/:id")
+  async removeRun(@Param("id", ParseIntPipe) id: number, @Req() req: Request) {
+    const result = await this.runs.remove(id, null);
+    await this.log(req, "run.delete", `run:${id}`, { ...result });
+    return result;
+  }
+
+  // ----- Nạp tiền / giao dịch -----
+
+  @Get("orders")
+  orders(@Query() q: { userId?: string; status?: string; limit?: string; offset?: string }) {
+    return this.billing.listOrders({ userId: intOrNull(q.userId) ?? undefined, status: q.status || undefined, ...page(q) });
+  }
+
+  /** Ghi nhận đã nhận tiền (đối soát tay). Body: { amount? } số tiền thật nhận được, { note? }. */
+  @Post("orders/:code/mark-paid")
+  @HttpCode(200)
+  async markPaid(@Param("code") code: string, @Body() raw: unknown, @Req() req: Request) {
+    const body = obj(raw);
+    const order = await this.billing.markOrderPaid(code, { actor: "admin", received: intOrNull(body.amount), note: note(body) ?? "Admin xác nhận" });
+    await this.log(req, "order.mark_paid", `order:${order.code}`, { amount: order.amount, bonus: order.bonus });
+    return order;
+  }
+
+  @Post("orders/:code/expire")
+  @HttpCode(200)
+  async expire(@Param("code") code: string, @Req() req: Request) {
+    const row = await this.billing.expireOrder(code, "admin");
+    await this.log(req, "order.expire", `order:${row.code}`);
+    return this.billing.orderDto(row);
+  }
+
+  @Get("ledger")
+  ledger(@Query() q: { userId?: string; kind?: string; limit?: string; offset?: string }) {
+    return this.billing.ledgerAll({ userId: intOrNull(q.userId) ?? undefined, kind: q.kind || undefined, ...page(q) });
+  }
+
+  @Get("payment-events")
+  paymentEvents(@Query() q: { status?: string; limit?: string; offset?: string }) {
+    const { limit, offset } = page(q);
+    return this.admin.paymentEvents(limit, offset, q.status || undefined);
+  }
+
+  // ----- Hệ thống -----
+
+  @Get("settings")
+  getSettings() {
+    return this.settings.get();
+  }
+
+  /** Body: { acmeMonthlyCap?, acmeKeysPaused? }. */
+  @Put("settings")
+  async putSettings(@Body() raw: unknown, @Req() req: Request) {
+    const body = obj(raw);
+    const patch: { acmeMonthlyCap?: number; acmeKeysPaused?: boolean } = {};
+    if (body.acmeMonthlyCap !== undefined) {
+      const cap = intOrNull(body.acmeMonthlyCap);
+      if (cap === null || cap < 0) throw new BadRequestException("acmeMonthlyCap phải là số nguyên >= 0");
+      patch.acmeMonthlyCap = cap;
+    }
+    if (body.acmeKeysPaused !== undefined) patch.acmeKeysPaused = !!body.acmeKeysPaused;
+    const settings = await this.settings.set(patch);
+    await this.log(req, "settings.update", "settings", patch);
+    return settings;
+  }
+
+  /** Dọn video hết hạn lưu + đơn nạp quá hạn. Body: { dryRun? } (mặc định chạy thử). */
+  @Post("retention/sweep")
+  @HttpCode(200)
+  async sweep(@Body() raw: unknown, @Req() req: Request) {
+    const dryRun = obj(raw).dryRun !== false;
+    const result = await this.retention.sweep(dryRun);
+    if (!dryRun) await this.log(req, "retention.sweep", null, { jobs: result.jobs.length, freedBytes: result.freedBytes });
+    return result;
+  }
+
+  @Get("audit")
+  auditLog(@Query() q: { limit?: string; offset?: string }) {
+    const { limit, offset } = page(q);
+    return this.admin.auditLog(limit, offset);
+  }
+}

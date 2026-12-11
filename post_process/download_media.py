@@ -26,6 +26,11 @@ import urllib.request
 from pathlib import Path
 from urllib.error import URLError
 
+try:  # python -m post_process.download_media
+    from post_process.errors import E_DOWNLOAD, E_FFMPEG, E_INPUT, ScriptError, fail
+except ImportError:  # python post_process/download_media.py
+    from errors import E_DOWNLOAD, E_FFMPEG, E_INPUT, ScriptError, fail
+
 # Douyin's CDN rejects requests without a browser-like User-Agent and Referer.
 HEADERS = {
     "User-Agent": (
@@ -39,8 +44,10 @@ CHUNK = 1 << 16
 
 
 
-class MediaError(Exception):
-    """A failure with a human-readable reason."""
+class MediaError(ScriptError):
+    """A failure with an error code (errors.py) and a reason for the log."""
+
+    default_code = E_INPUT
 
 
 def log(message: str) -> None:
@@ -55,11 +62,11 @@ def download(url: str, target: Path) -> None:
         with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response, part.open("wb") as f:
             shutil.copyfileobj(response, f, CHUNK)
         if part.stat().st_size == 0:
-            raise MediaError(f"Empty response from {url}")
+            raise MediaError(f"Empty response from {url}", E_DOWNLOAD)
         part.replace(target)
     except (URLError, OSError, TimeoutError, ValueError) as exc:
         part.unlink(missing_ok=True)
-        raise MediaError(f"Download failed ({exc}) for {url}") from exc
+        raise MediaError(f"Download failed ({exc}) for {url}", E_DOWNLOAD) from exc
     except BaseException:
         part.unlink(missing_ok=True)
         raise
@@ -74,7 +81,7 @@ def video_codec(path: Path) -> str:
     )
     codec = result.stdout.strip()
     if result.returncode != 0 or not codec:
-        raise MediaError(f"ffprobe could not read a video stream in {path}: {result.stderr.strip()}")
+        raise MediaError(f"ffprobe could not read a video stream in {path}: {result.stderr.strip()}", E_DOWNLOAD)
     return codec
 
 
@@ -93,7 +100,7 @@ def reencode_to_h264(source: Path, target: Path) -> None:
     result = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False)
     if result.returncode != 0:
         tmp.unlink(missing_ok=True)
-        raise MediaError(f"ffmpeg re-encode failed for {source}:\n{result.stderr.strip()}")
+        raise MediaError(f"ffmpeg re-encode failed for {source}:\n{result.stderr.strip()}", E_FFMPEG, file=source.name)
     tmp.replace(target)
 
 
@@ -136,14 +143,8 @@ def main() -> int:
         video = out_dir / f"{name}.mp4"
         fetch_video(args.video_url, video)
         download(args.music_url, out_dir / f"{name}.mp3")
-    except MediaError as exc:
-        log(str(exc))
-        print("fail")
-        return 1
-    except Exception as exc:  # noqa: BLE001 - always answer done/fail
-        log(f"Unexpected error: {exc!r}")
-        print("fail")
-        return 1
+    except Exception as exc:  # noqa: BLE001 - always answer done/fail; not a MediaError -> E_UNEXPECTED
+        return fail("download_media", exc)
 
     print(f"mp4:{video}")
     return 0

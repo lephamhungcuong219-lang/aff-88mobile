@@ -1,0 +1,674 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { isGeminiStep, lighterParams, PARAMS, runsLeft, STEPS, type ParamValues, type RunDetailDto, type RunStepDto, type StepKey } from "@media/shared";
+import { api, ApiError } from "@/client/api";
+import { useNow, type LogLine } from "@/client/hooks";
+import { rememberRun } from "@/client/run-cache";
+import { useRunData } from "@/client/run-data";
+import { useLocale, useT } from "@/i18n/client";
+import { priceFor, refreshAccount, storagePackActive, useAccount, useRequireSignIn, type AccountState } from "@/lib/account";
+import { apiErrorText, describeError } from "@/lib/errors";
+import { duration, time } from "@/lib/format";
+import { money } from "@/lib/pricing";
+import { ConnectorIcon, StatusDone, StatusFailed, StatusRunning, StepIcon, StopIcon } from "./icons";
+import { RunTabs } from "./RunTabs";
+import { RunHeading, RunSkeleton } from "./RunShell";
+import { formFromValues, labelFor, ProcessSettingsPanel, showValue, type Form } from "./ProcessSettings";
+import { Dialog, StepBadge } from "./ui";
+
+const FINISHED = ["success", "failed", "cancelled", "interrupted"];
+/** Ghi chú tiến độ từ script là mã + tham số ("split.cut 3 12"): dịch theo ngôn ngữ đang dùng. Mã lạ: hiện nguyên văn. */
+function progressNote(t: ReturnType<typeof useT>, raw: string): string {
+  const [key = "", ...args] = raw.split(" ");
+  const fmt = t.progress[key];
+  return fmt ? fmt(...args) : raw;
+}
+
+const isDone = (s: RunStepDto) => s.status === "success" || s.status === "reused";
+
+export function RunPage({ id }: { id: number }) {
+  const t = useT();
+  const locale = useLocale();
+  const router = useRouter();
+  const account = useAccount();
+  useRequireSignIn();
+  const { run, summary, error, logs, replace } = useRunData();
+  const [picked, setPicked] = useState<StepKey | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [editing, setEditing] = useState(false);
+  // hộp thoại "đã hết lượt chạy lại": tự mở khi run bị khoá, đóng được (vẫn còn nút trên trang)
+  const [showBlocked, setShowBlocked] = useState(true);
+
+  const active = run?.status === "running" || run?.status === "queued";
+  const now = useNow(!!active);
+
+  // Run kết thúc: server đã tính phí / nhả credit giữ chỗ, tải lại số dư trên header
+  const ended = !!run && !active;
+  useEffect(() => {
+    if (ended) void refreshAccount();
+  }, [ended]);
+
+  // Run chạy xong ngay trước mắt người dùng (trang đã thấy nó đang chạy): mở luôn tab Video.
+  // Mở lại một run đã xong thì ở lại trang tiến độ, xem video qua nút "Xem n video" / tab Video.
+  const sawActive = useRef(false);
+  const status = run?.status;
+  useEffect(() => {
+    if (status === "running" || status === "queued") sawActive.current = true;
+    else if (status === "success" && sawActive.current) {
+      sawActive.current = false;
+      router.push(`/runs/${id}/videos`);
+    }
+  }, [status, id, router]);
+
+  const selected: StepKey | null = useMemo(() => {
+    if (!run) return null;
+    if (picked) return picked;
+    const running = run.steps.find((s) => s.status === "running");
+    const failed = run.steps.find((s) => s.status === "failed" || s.status === "cancelled");
+    const last = [...run.steps].reverse().find(isDone);
+    return (running ?? failed ?? last ?? run.steps[0])?.key ?? null;
+  }, [run, picked]);
+
+  if (error) {
+    return (
+      <div className="main">
+        <div className="content">
+          <div className="banner banner--danger">
+            <span className="banner__title">{t.run.notFound}</span>
+            <span>{error}</span>
+          </div>
+          <div>
+            <Link href="/runs" className="btn">
+              ← {t.run.history}
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  // chưa có chi tiết: khung xương, đầu trang vẽ luôn từ tóm tắt nếu có (client/run-cache.ts)
+  if (!run) return <RunSkeleton run={summary} tab="progress" />;
+
+  const finished = FINISHED.includes(run.status);
+  const filesGone = !!run.billing?.filesDeletedAt;
+  // đã dọn (chỉ còn final) hoặc mất hết file: không chạy tiếp từ giữa được nữa
+  const cleaned = !!run.cleanedAt || filesGone;
+  const doneCount = run.steps.filter(isDone).length;
+  const resumeIndex = STEPS.findIndex((s) => !run.steps.find((x) => x.key === s.key && isDone(x)));
+  // Giới hạn chạy lại bước Gemini (retry.ts): chỉ áp dụng khi run chưa thành công; run thành công thì chạy lại = chuỗi mới
+  const limited = run.status !== "success";
+  const blockedStep = limited ? run.retry.blockedStep : null;
+  const overLimitFrom = (i: number) => limited && STEPS.slice(i).some((s) => runsLeft(run.retry, s.key) <= 0);
+  const canStartAt = (key: StepKey) => {
+    const i = STEPS.findIndex((s) => s.key === key);
+    return finished && !cleaned && i > 0 && run.steps.slice(0, i).every(isDone) && !overLimitFrom(i);
+  };
+  const resumeKey = resumeIndex >= 0 ? STEPS[resumeIndex]!.key : null;
+  const canResume = finished && run.status !== "success" && !cleaned && resumeIndex > 0 && !overLimitFrom(resumeIndex);
+  const resumeLeft = resumeKey && limited ? runsLeft(run.retry, resumeKey) : Infinity;
+  const homeAgain = `/?url=${encodeURIComponent(run.sourceUrl)}&from=${run.id}&settings=1`;
+  // Hết lượt nhưng lần lỗi cuối còn video đạt: cho "tiếp tục với các video đạt" (không gọi Gemini, retry.ts)
+  const blockedParams = blockedStep ? run.steps.find((s) => s.key === blockedStep)?.errorParams : null;
+  const salvage =
+    blockedParams && typeof blockedParams.good === "number" && blockedParams.good > 0 && !cleaned
+      ? { good: blockedParams.good, total: Number(blockedParams.total) || blockedParams.good }
+      : null;
+  const salvageRun = () => act(() => api.resume(run.id, { salvage: true }));
+  const step = run.steps.find((s) => s.key === selected) ?? run.steps[0]!;
+  const elapsed = run.status === "running" && run.startedAt ? now - Date.parse(run.startedAt) : run.durationMs;
+  const videos = run.videoCount ?? run.result?.videos.length ?? 0;
+  const failedStep = run.steps.find((s) => s.status === "failed");
+  const failedError = failedStep ? describeError(t, failedStep.errorCode ?? run.errorCode, failedStep.errorCode ? failedStep.errorParams : run.errorParams) : null;
+
+  const act = async (fn: () => Promise<RunDetailDto | void>) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      const next = await fn();
+      void refreshAccount();
+      if (next && next.id !== run.id) {
+        rememberRun(next);
+        router.push(`/runs/${next.id}`);
+      }
+      else if (next) replace(next);
+    } catch (e) {
+      setActionError(apiErrorText(t, e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="main">
+      <div className="content">
+        <div className="phead">
+          <RunHeading run={run} />
+          <div className="phead__actions">
+            {active && (
+              <button type="button" className="btn btn--danger" disabled={busy} onClick={() => act(() => api.cancel(run.id))}>
+                {busy ? t.run.cancelling : t.run.cancel}
+                <StopIcon />
+              </button>
+            )}
+            {canResume && (
+              <>
+                <button type="button" className="btn btn--primary" disabled={busy} onClick={() => act(() => api.resume(run.id))}>
+                  {t.run.resumeFrom(resumeIndex + 1)}
+                  {Number.isFinite(resumeLeft) ? t.run.triesLeft(resumeLeft) : ""}
+                </button>
+                <button type="button" className="btn" disabled={busy} onClick={() => setEditing(true)}>
+                  {t.run.editResume}
+                </button>
+              </>
+            )}
+            {run.status === "success" && (
+              <Link href={`/runs/${run.id}/videos`} className="btn btn--primary" prefetch>
+                {t.run.viewVideos(videos)}
+              </Link>
+            )}
+            {blockedStep ? (
+              <>
+                <Link href={homeAgain} className={`btn${salvage ? "" : " btn--primary"}`}>
+                  {t.run.blockedBanner}
+                </Link>
+                {salvage && (
+                  <button type="button" className="btn btn--primary" disabled={busy} onClick={salvageRun}>
+                    {t.run.salvageCta(salvage.good, salvage.total)}
+                  </button>
+                )}
+              </>
+            ) : (
+              finished && (
+                <button type="button" className="btn" disabled={busy} onClick={() => act(() => api.rerun(run.id))}>
+                  {run.status === "success" ? t.run.rerun : t.run.rerunStart}
+                </button>
+              )
+            )}
+          </div>
+        </div>
+
+        {run.status === "success" && <RunTabs runId={run.id} active="progress" />}
+
+        {actionError && (
+          <div className="banner banner--danger" role="alert">
+            <span>{actionError}</span>
+          </div>
+        )}
+
+        {filesGone ? (
+          <div className="banner banner--warning">
+            <span className="banner__title">{t.run.filesDeletedTitle}</span>
+            <span>{t.run.filesDeletedBody}</span>
+          </div>
+        ) : (
+          finished &&
+          run.status !== "success" &&
+          run.cleanedAt && (
+            <div className="banner">
+              <span className="banner__title">{t.run.cleanedTitle}</span>
+              <span>{t.run.cleanedBody}</span>
+            </div>
+          )
+        )}
+
+        <Summary run={run} account={account} elapsed={elapsed} doneCount={doneCount} />
+
+        {active && (
+          <div className="banner">
+            <span className="banner__title">{t.run.leaveTitle}</span>
+            <span>{t.run.leaveBody}</span>
+          </div>
+        )}
+        {run.status === "failed" && failedStep && (
+          <div className="banner banner--danger">
+            <span className="banner__title">{t.run.stoppedAt(failedStep.order + 1, t.steps[failedStep.key].label)}</span>
+            {failedError ? (
+              <span>
+                <code className="err-code">{failedError.code}</code> {failedError.title}
+              </span>
+            ) : (
+              run.errorMessage && <span>{run.errorMessage}</span>
+            )}
+            {!blockedStep && (failedError?.help || failedStep.order > 0) && (
+              <span>
+                {failedError?.help ? `${failedError.help} ` : ""}
+                {failedStep.order > 0 ? t.run.keptSteps(failedStep.order) : ""}
+              </span>
+            )}
+            {!blockedStep && isGeminiStep(failedStep.key) && (
+              <span>{t.run.retryHint(t.steps[failedStep.key].label, runsLeft(run.retry, failedStep.key), run.retry.limit)}</span>
+            )}
+            {blockedStep && (
+              <span>
+                <b>{t.run.blockedTitle(t.steps[blockedStep].label, run.retry.limit)}.</b> {t.run.blockedBody(run.retry.limit)}
+              </span>
+            )}
+          </div>
+        )}
+        {(run.status === "cancelled" || run.status === "interrupted") && (
+          <div className={`banner${run.status === "interrupted" ? " banner--warning" : ""}`}>
+            <span className="banner__title">{run.status === "interrupted" ? t.status.run.interrupted : t.run.cancelledTitle}</span>
+            <span>{run.status === "interrupted" ? describeError(t, "E_INTERRUPTED")!.title : t.run.cancelledBody}</span>
+          </div>
+        )}
+        {run.status === "success" && (
+          <div className="banner banner--success">
+            <span className="banner__title">{t.run.readyTitle(videos)}</span>
+            <span>{t.run.readyBody(account && storagePackActive(account) ? 30 : 7)}</span>
+          </div>
+        )}
+
+        <Workflow run={run} selected={step.key} onSelect={setPicked} now={now} />
+
+        <StepDetail
+          run={run}
+          step={step}
+          live={logs[step.key] ?? []}
+          now={now}
+          busy={busy}
+          canStart={canStartAt(step.key)}
+          left={limited && isGeminiStep(step.key) ? runsLeft(run.retry, step.key) : null}
+          onStart={() => act(() => api.resume(run.id, { fromStep: step.key }))}
+        />
+      </div>
+
+      {blockedStep && showBlocked && (
+        <BlockedDialog
+          run={run}
+          step={blockedStep}
+          href={homeAgain}
+          salvage={salvage}
+          busy={busy}
+          onSalvage={salvageRun}
+          onClose={() => setShowBlocked(false)}
+        />
+      )}
+      {editing && <EditResume run={run} account={account} onClose={() => setEditing(false)} onDone={(next) => router.push(`/runs/${next.id}`)} />}
+    </div>
+  );
+}
+
+function Summary({ run, account, elapsed, doneCount }: { run: RunDetailDto; account: AccountState | null; elapsed: number | null; doneCount: number }) {
+  const t = useT();
+  const billing = run.billing;
+  const keys = billing?.keyMode ?? "own";
+  const price = priceFor(keys);
+  const videos = run.videoCount ?? run.result?.videos.length ?? 0;
+  const maxVideos = typeof run.params.REORDER_TARGET_VIDEOS === "number" ? run.params.REORDER_TARGET_VIDEOS : 0;
+  const ctx = run.context;
+
+  let charge: { label: string; value: string; note: string };
+  if (run.status === "success") {
+    const amount = (billing?.charged ?? 0) - (billing?.refunded ?? 0);
+    charge = { label: t.run.charged, value: money(amount), note: billing?.freeVideos && amount === 0 ? t.cost.acme : t.run.perVideo(videos, money(price)) };
+  } else if (run.status === "running" || run.status === "queued") {
+    charge = {
+      label: t.run.estCharge,
+      value: billing && billing.held === 0 && billing.freeVideosHeld > 0 ? t.common.free : billing?.held ? t.run.upTo(money(billing.held)) : maxVideos > 0 ? t.run.upTo(money(maxVideos * price)) : `${money(price)} / video`,
+      note: t.run.chargedAtEnd,
+    };
+  } else {
+    charge = { label: t.run.charge, value: money(0), note: t.run.failedFree };
+  }
+
+  return (
+    <div className="card stats">
+      <div className="stat">
+        <span className="stat__label">{run.status === "success" ? t.run.totalTime : t.run.elapsed}</span>
+        <span className="stat__value">{run.status === "queued" ? t.history.waitingSlot : duration(elapsed)}</span>
+      </div>
+      <div className="stat">
+        <span className="stat__label">{t.run.progress}</span>
+        <span className="stat__value">{t.run.stepsOf(doneCount, run.steps.length)}</span>
+      </div>
+      <div className="stat">
+        <span className="stat__label">{t.run.source}</span>
+        <span className="stat__value">{ctx.durationS ? `${Math.round(ctx.durationS)}s` : "—"}</span>
+        {(run.title ?? ctx.title) && <span className="stat__note">{run.title ?? ctx.title}</span>}
+      </div>
+      <div className="stat">
+        <span className="stat__label">{t.run.keys}</span>
+        <span className="stat__value">{keys === "acme" ? t.run.acmeKeys : t.run.yourKeys}</span>
+        <span className="stat__note">{t.run.keysNote}</span>
+      </div>
+      <div className="stat">
+        <span className="stat__label">{charge.label}</span>
+        <span className="stat__value">{charge.value}</span>
+        <span className="stat__note">{charge.note}</span>
+      </div>
+    </div>
+  );
+}
+
+function nodeState(s: RunStepDto): string {
+  if (isDone(s)) return "is-done";
+  if (s.status === "running") return "is-running";
+  if (s.status === "failed") return "is-failed";
+  if (s.status === "skipped" || s.status === "cancelled") return "is-skipped";
+  return "is-waiting";
+}
+
+function Workflow({ run, selected, onSelect, now }: { run: RunDetailDto; selected: StepKey; onSelect: (k: StepKey) => void; now: number }) {
+  const t = useT();
+  const doneCount = run.steps.filter(isDone).length;
+  const limited = run.status !== "success";
+  return (
+    <section className="card wf">
+      <div className="wf__head">
+        <h2 className="wf__title">{t.run.workflow}</h2>
+        <div className="wf__legend" aria-hidden>
+          <span>
+            <i style={{ borderColor: "var(--success)" }} />
+            {t.run.legend.done}
+          </span>
+          <span>
+            <i style={{ borderColor: "var(--info-text)" }} />
+            {t.run.legend.running}
+          </span>
+          <span>
+            <i style={{ borderColor: "var(--border-input)" }} />
+            {t.run.legend.waiting}
+          </span>
+          <span>
+            <i style={{ borderColor: "var(--danger)" }} />
+            {t.run.legend.failed}
+          </span>
+        </div>
+        <span className="wf__count">{t.run.doneOf(doneCount, run.steps.length)}</span>
+      </div>
+      <div className="wf__canvas">
+        <div className="wf__flow">
+          {run.steps.map((s, i) => {
+            const state = nodeState(s);
+            const ms = s.status === "running" && s.startedAt ? now - Date.parse(s.startedAt) : s.durationMs;
+            const pct = s.progress && s.progress.total > 0 ? Math.min(100, (s.progress.current / s.progress.total) * 100) : null;
+            // Bước Gemini của run chưa thành công: chấm tròn hiện số lần còn được chạy (màu vẫn theo kết quả).
+            // Run thành công thì giữ dấu tick: chạy lại sau khi thành công là chuỗi mới, đủ lượt (retry.ts).
+            const left = limited && isGeminiStep(s.key) ? runsLeft(run.retry, s.key) : null;
+            const count = (ok: boolean) => (
+              <span className={`node__status node__count ${ok ? "is-ok" : "is-bad"}`} title={t.run.runsLeftBadge(left!)}>
+                {left}
+              </span>
+            );
+            return (
+              <div key={s.key} style={{ display: "flex" }}>
+                {i > 0 && (
+                  <span className={`conn${isDone(run.steps[i - 1]!) ? " is-done" : ""}`} aria-hidden>
+                    <ConnectorIcon />
+                  </span>
+                )}
+                <button
+                  type="button"
+                  className={`node ${state}${s.key === selected ? " is-selected" : ""}`}
+                  onClick={() => onSelect(s.key)}
+                  aria-pressed={s.key === selected}
+                  aria-label={`${s.order + 1}. ${t.steps[s.key].label} — ${t.status.step[s.status]}${left !== null ? ` · ${t.run.runsLeftBadge(left)}` : ""}`}
+                >
+                  <span className="node__box">
+                    <StepIcon step={s.key} />
+                    {state === "is-done" &&
+                      (left !== null ? (
+                        count(true)
+                      ) : (
+                        <span className="node__status">
+                          <StatusDone />
+                        </span>
+                      ))}
+                    {state === "is-failed" &&
+                      (left !== null ? (
+                        count(false)
+                      ) : (
+                        <span className="node__status">
+                          <StatusFailed />
+                        </span>
+                      ))}
+                    {state === "is-running" && (
+                      <span className="node__status node__status--spin">
+                        <StatusRunning />
+                      </span>
+                    )}
+                    {state === "is-running" && (
+                      <span className="node__progress">
+                        <i style={{ width: `${pct ?? 60}%` }} />
+                      </span>
+                    )}
+                  </span>
+                  <span className="node__label">{t.steps[s.key].label}</span>
+                  <span className="node__time">
+                    {state === "is-failed"
+                      ? (s.errorCode ?? t.status.step.failed)
+                      : state === "is-done" || state === "is-running"
+                        ? s.status === "reused"
+                          ? t.status.step.reused
+                          : duration(ms)
+                        : t.status.step[s.status]}
+                  </span>
+                  {state === "is-running" && s.progress?.text && <span className="node__time">{progressNote(t, s.progress.text)}</span>}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function StepDetail(props: {
+  run: RunDetailDto;
+  step: RunStepDto;
+  live: LogLine[];
+  now: number;
+  busy: boolean;
+  canStart: boolean;
+  /** Bước Gemini: còn mấy lần chạy lại trong chuỗi (null = không giới hạn). */
+  left: number | null;
+  onStart: () => void;
+}) {
+  const { run, step, live, now } = props;
+  const t = useT();
+  const stepError = describeError(t, props.step.errorCode, props.step.errorParams);
+  const locale = useLocale();
+  const [log, setLog] = useState<{ text: string; offset: number } | null>(null);
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const box = useRef<HTMLDivElement>(null);
+  const hasLog = step.status !== "pending" && step.status !== "skipped" && step.status !== "reused";
+
+  useEffect(() => {
+    setLog(null);
+    if (!hasLog) return;
+    let alive = true;
+    api
+      .stepLog(run.id, step.key)
+      .then((text) => alive && setLog({ text, offset: liveRef.current.length }))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [run.id, step.key, step.status, hasLog]);
+
+  const extra = log ? live.slice(log.offset) : live;
+  const lines = [
+    ...(log ? log.text.split("\n").filter((l) => l && !l.startsWith("progress:") && !l.startsWith("error:")) : []),
+    ...extra.map((l) => (l.stream === "stdout" ? `[out] ${l.line}` : l.line)),
+  ];
+
+  useEffect(() => {
+    const el = box.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [lines.length]);
+
+  const running = step.status === "running";
+  const ms = running && step.startedAt ? now - Date.parse(step.startedAt) : step.durationMs;
+  const videos = run.videoCount ?? run.result?.videos.length;
+
+  return (
+    <section className="card detail">
+      <div className="detail__info">
+        <div className="detail__head">
+          <h2 className="detail__title">
+            {step.order + 1}. {t.steps[step.key].label}
+          </h2>
+          <StepBadge status={step.status} />
+        </div>
+        <p className="detail__desc">{t.steps[step.key].description}</p>
+        {step.status === "failed" && stepError && (
+          <div className="error-box">
+            <p className="error-box__title">
+              <code className="err-code">{stepError.code}</code> {stepError.title}
+            </p>
+            {/* hết lượt chạy lại: gợi ý "chạy tiếp" không còn đúng (banner khoá đã chỉ cách khác) */}
+            {stepError.help && props.left !== 0 && <p className="error-box__help">{stepError.help}</p>}
+          </div>
+        )}
+        {(step.attempts ?? 1) > 1 && <p className="detail__note">{t.run.autoRetried((step.attempts ?? 1) - 1)}</p>}
+        {run.salvageStep === step.key && step.status !== "pending" && <p className="detail__note">{t.run.salvagedNote}</p>}
+        <div className="facts">
+          <div className="fact">
+            {running ? t.run.elapsed : t.run.ranFor}
+            <b>{duration(ms)}</b>
+          </div>
+          <div className="fact">
+            {t.run.startedAt}
+            <b>{time(step.startedAt, locale)}</b>
+          </div>
+          {running && step.progress?.total ? (
+            <div className="fact">
+              {t.run.attempt}
+              <b>
+                {step.progress.current} / {step.progress.total}
+              </b>
+            </div>
+          ) : step.status === "failed" ? (
+            <div className="fact">
+              {t.run.exitCode}
+              <b>{step.exitCode ?? "—"}</b>
+            </div>
+          ) : step.key === "compose_videos" && videos ? (
+            <div className="fact">
+              {t.run.videos}
+              <b>{videos}</b>
+            </div>
+          ) : null}
+        </div>
+        {props.canStart && (
+          <button type="button" className="btn" disabled={props.busy} onClick={props.onStart}>
+            {step.status === "failed" || step.status === "cancelled" || step.status === "skipped" ? t.run.resumeThis : t.run.rerunThis}
+            {props.left !== null ? t.run.triesLeft(props.left) : ""}
+          </button>
+        )}
+      </div>
+      <div className="log-col">
+        <div className="log-head">
+          {t.run.log}
+          <span className={`live${running ? " is-live" : ""}`}>
+            <i />
+            {running ? t.run.live : t.run.finished}
+          </span>
+        </div>
+        <div className="log" ref={box} role="log" aria-live={running ? "polite" : "off"}>
+          {lines.length === 0 && <span>{t.run.noLog}</span>}
+          {lines.map((l, i) => (
+            <span key={i} className={/\bE_[A-Z_]+\b|Traceback|Error/.test(l) ? "log__err" : l.startsWith("[out]") ? "log__ok" : undefined}>
+              {l}
+            </span>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** "Edit settings & resume": mở panel cài đặt với tham số của run, chạy tiếp từ bước lỗi. */
+function EditResume({ run, account, onClose, onDone }: { run: RunDetailDto; account: AccountState | null; onClose: () => void; onDone: (r: RunDetailDto) => void }) {
+  const t = useT();
+  const initial = useMemo(() => formFromValues({ ...Object.fromEntries(PARAMS.map((p) => [p.key, p.fallback])), ...run.params } as ParamValues), [run.params]);
+  const [form, setForm] = useState<Form>(initial);
+  const [original, setOriginal] = useState(String(Math.round(run.context.durationS ?? 40)));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [keys, setKeys] = useState(run.billing?.keyMode ?? account?.preferredKeys ?? "own");
+  return (
+    <ProcessSettingsPanel
+      form={form}
+      setForm={setForm}
+      defaults={initial}
+      url={run.sourceUrl}
+      account={account}
+      keys={keys}
+      setKeys={setKeys}
+      ownKeysReady={null}
+      submitting={busy}
+      submitError={error}
+      original={original}
+      setOriginal={setOriginal}
+      onClose={onClose}
+      onExecute={async () => {
+        setBusy(true);
+        setError(null);
+        try {
+          const { valuesFromForm } = await import("./ProcessSettings");
+          onDone(await api.resume(run.id, { params: valuesFromForm(form), keyMode: keys }));
+          void refreshAccount();
+        } catch (e) {
+          setError(apiErrorText(t, e));
+          setBusy(false);
+        }
+      }}
+    />
+  );
+}
+
+/** Bước Gemini hết lượt chạy lại: buộc về trang chủ chạy lại link với cấu hình nhẹ hơn (điền sẵn). */
+function BlockedDialog(props: {
+  run: RunDetailDto;
+  step: StepKey;
+  href: string;
+  salvage: { good: number; total: number } | null;
+  busy: boolean;
+  onSalvage: () => void;
+  onClose: () => void;
+}) {
+  const { run, step, href, salvage, onClose } = props;
+  const t = useT();
+  const { params, changed } = lighterParams(run.params, step);
+  return (
+    <Dialog onClose={onClose} labelledBy="blocked-title">
+      <h2 className="dialog__title" id="blocked-title">
+        {t.run.blockedTitle(t.steps[step].label, run.retry.limit)}
+      </h2>
+      <p className="dialog__body">{t.run.blockedBody(run.retry.limit)}</p>
+      {salvage && <p className="dialog__body">{t.run.salvageBody(t.steps[step].label, salvage.good, salvage.total)}</p>}
+      {changed.length > 0 && (
+        <div className="callout">
+          <span className="callout__title">{t.run.blockedChanges}</span>
+          <ul className="changes">
+            {changed.map((key) => (
+              <li key={key}>
+                {labelFor(key, t)}: <s>{showValue(run.params[key], t)}</s> → <b>{showValue(params[key], t)}</b>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="dialog__actions">
+        <button type="button" className="btn" onClick={onClose}>
+          {t.run.blockedLater}
+        </button>
+        <Link href={href} className={`btn${salvage ? "" : " btn--primary"}`}>
+          {t.run.blockedCta}
+        </Link>
+        {salvage && (
+          <button type="button" className="btn btn--primary" disabled={props.busy} onClick={props.onSalvage}>
+            {t.run.salvageCta(salvage.good, salvage.total)}
+          </button>
+        )}
+      </div>
+    </Dialog>
+  );
+}

@@ -1,0 +1,187 @@
+/** Lịch sử chạy: dữ liệu API trả về cho giao diện. */
+import type { ParamValues } from "./params.js";
+import type { RetryInfoDto } from "./retry.js";
+import type { StepKey } from "./steps.js";
+import type { KeyMode, RunBillingDto } from "./billing.js";
+
+export type RunStatus = "queued" | "running" | "success" | "failed" | "cancelled" | "interrupted";
+
+/**
+ * - pending: chưa tới lượt
+ * - running / success / failed: như tên
+ * - reused: lần chạy tiếp từ bước lỗi dùng lại kết quả của lần trước, không chạy lại
+ * - cancelled: bị huỷ khi đang chạy
+ * - skipped: không chạy vì một bước trước đó lỗi hoặc bị huỷ
+ */
+export type StepStatus = "pending" | "running" | "success" | "failed" | "cancelled" | "reused" | "skipped";
+
+export const FINISHED_RUN_STATUSES: RunStatus[] = ["success", "failed", "cancelled", "interrupted"];
+
+/** Tiến độ trong một bước. `total` = 0: giai đoạn chưa đếm được, chỉ có ghi chú. */
+export interface StepProgress {
+  current: number;
+  total: number;
+  text: string | null;
+}
+
+export interface RunStepDto {
+  key: StepKey;
+  label: string;
+  order: number;
+  status: StepStatus;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+  exitCode: number | null;
+  /** stdout của script (kết quả: `dir:...`, `json:...`), hoặc tóm tắt cho bước không phải script. */
+  stdout: string | null;
+  errorCode: string | null;
+  errorParams: ErrorParams | null;
+  errorMessage: string | null;
+  progress: StepProgress | null;
+  /** Dòng log gần nhất. */
+  lastLog: string | null;
+  /** Số lần bước đã chạy trong run này (> 1: app đã tự chạy lại vì AI trả lời sai); null = 1. */
+  attempts: number | null;
+}
+
+/**
+ * Tham số đi kèm mã lỗi (dòng stderr `error:E_CODE {...}` của post_process/errors.py), vd. { file: "tts.json" }.
+ * Giao diện tra mã lỗi trong từ điển i18n (`errors`) rồi điền tham số: không dùng errorMessage (tiếng Anh, cho log).
+ */
+export type ErrorParams = Record<string, string | number | boolean>;
+
+/** Thông tin video lấy được ở bước "Lấy thông tin video". */
+export interface RunContext {
+  awemeId?: string;
+  videoUrl?: string;
+  musicUrl?: string;
+  /** Giây, nếu Apify trả về. */
+  durationS?: number | null;
+  title?: string | null;
+}
+
+export interface RunResult {
+  videos: string[];
+  report: string | null;
+}
+
+export interface RunSummaryDto {
+  id: number;
+  status: RunStatus;
+  sourceUrl: string;
+  jobId: string;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  durationMs: number | null;
+  /** Bước đang chạy hoặc bước lỗi. */
+  currentStep: StepKey | null;
+  failedStep: StepKey | null;
+  errorCode: string | null;
+  errorParams: ErrorParams | null;
+  errorMessage: string | null;
+  videoCount: number | null;
+  resumedFrom: number | null;
+  /** Run "tiếp tục với các video đạt": bước Gemini này chỉ giữ các video đạt của lần trước, không gọi Gemini. */
+  salvageStep: StepKey | null;
+  title: string | null;
+  /** Profile (bộ key API) dùng cho run. */
+  profileId: number | null;
+  /** Lúc "Dọn dữ liệu": chỉ còn output/final và log, không chạy tiếp từ giữa được nữa. */
+  cleanedAt: string | null;
+  /** Chủ của run (null: run cũ trước khi có tài khoản, chỉ admin thấy). */
+  userId: number | null;
+  /** Tiền và hạn lưu; null với run cũ không gắn tài khoản. */
+  billing: RunBillingDto | null;
+}
+
+export interface RunDetailDto extends RunSummaryDto {
+  params: ParamValues;
+  context: RunContext;
+  result: RunResult | null;
+  steps: RunStepDto[];
+  /** Số lần chạy các bước Gemini trong chuỗi chạy tiếp (retry.ts). */
+  retry: RetryInfoDto;
+}
+
+export interface RunListDto {
+  items: RunSummaryDto[];
+  total: number;
+}
+
+export interface CreateRunRequest {
+  sourceUrl: string;
+  params?: Record<string, unknown>;
+  /** Mặc định: lựa chọn đã lưu của tài khoản. */
+  keyMode?: KeyMode;
+}
+
+/** Sự kiện SSE của một run (`GET /api/runs/:id/events`). */
+export type RunEvent =
+  | { type: "snapshot"; run: RunDetailDto }
+  | { type: "run"; run: RunSummaryDto }
+  | { type: "step"; step: RunStepDto }
+  | { type: "log"; step: StepKey; line: string; stream: "stdout" | "stderr" };
+
+/**
+ * Gợi ý số video tối đa theo thời lượng video gốc (chỉ để tham khảo).
+ * Mỗi cảnh dùng tối đa `maxUses` lần, nhưng hai video chỉ được chung `sharedPercent`% cảnh,
+ * nên phần video gốc "dùng được" xấp xỉ duration × (1 + shared × (uses - 1)).
+ * Ví dụ: 30 giây, mỗi video 15 giây, dùng chung 50%, mỗi cảnh 2 lần → 30 × 1,5 / 15 = 3 video.
+ */
+export function suggestVideoCount(durationS: number, targetS: number, maxUses: number, sharedPercent: number): number | null {
+  if (!(durationS > 0) || !(targetS > 0)) return null;
+  const usable = durationS * (1 + (Math.min(Math.max(sharedPercent, 0), 100) / 100) * Math.max(maxUses - 1, 0));
+  return Math.max(1, Math.min(10, Math.floor(usable / targetS)));
+}
+
+/** Báo cáo cho người đăng video, do post_process/final_report.py ghi cạnh các video final. */
+export const REPORT_FILE_NAME = "stats.txt";
+
+/** Một video thành phẩm trong output/final, kèm thông tin trong báo cáo stats.txt (nếu có). */
+export interface FinalVideoDto {
+  name: string;
+  sizeBytes: number;
+  index: number | null;
+  title: string | null;
+  /** "Nội dung" (góc nội dung của video). */
+  angle: string | null;
+  /** "12,3 giây, 14 cảnh" */
+  durationText: string | null;
+  /** Lời thoại / phụ đề. */
+  transcript: string | null;
+  /** Các điểm "CẦN XEM LẠI" trong báo cáo. */
+  warnings: string[];
+}
+
+export interface FinalVideosDto {
+  videos: FinalVideoDto[];
+  report: string | null;
+}
+
+/** Dung lượng thư mục job của run, cho hộp thoại xoá. */
+export interface RunStorageDto {
+  jobId: string;
+  /** Các run khác dùng chung thư mục job (chạy tiếp / chạy lại từ một bước). */
+  sharedWith: number[];
+  /** Có run nào dùng chung thư mục đang chạy. */
+  busy: boolean;
+  totalBytes: number;
+  finalBytes: number;
+  /** Phần "Dọn dữ liệu" sẽ xoá (mọi thứ trừ output/final và logs). */
+  cleanableBytes: number;
+  cleanedAt: string | null;
+}
+
+export interface CleanResultDto {
+  freedBytes: number;
+  /** Các run được đánh dấu đã dọn (mọi run dùng chung thư mục). */
+  runIds: number[];
+}
+
+export interface DeleteResultDto {
+  /** "all": đã xoá cả thư mục job; "logs": thư mục còn run khác dùng, chỉ xoá log của run này. */
+  files: "all" | "logs";
+  freedBytes: number;
+}

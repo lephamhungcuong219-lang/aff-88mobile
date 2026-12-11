@@ -1,0 +1,212 @@
+/**
+ * Tài khoản, ví credit, giao dịch, nạp tiền, dung lượng: bảng giá MVP (docs/ACME_BUSINESS_MODEL.md)
+ * và dữ liệu API trả về. Server là nguồn chính thức; web chỉ dùng để hiển thị và ước tính.
+ */
+
+// ----- Bảng giá -----
+
+export const PRICE_OWN_KEYS = 5_000;
+export const PRICE_ACME_KEYS = 7_000;
+/** Ước tính chi phí AI (Gemini + Apify) Acme trả cho mỗi video chạy bằng key của Acme. */
+export const ACME_AI_COST_PER_VIDEO = 1_100;
+/** Trần chi phí AI của key Acme mỗi tháng, mặc định (admin đổi được). */
+export const ACME_MONTHLY_CAP_DEFAULT = 500_000;
+export const FREE_VIDEOS_FIRST_WEEK = 10;
+export const FIRST_WEEK_DAYS = 7;
+export const WEEKLY_FREE_CREDIT = 50_000;
+export const TOPUP_MIN = 20_000;
+export const TOPUP_MAX = 50_000_000;
+export const TOPUP_QUICK = [50_000, 100_000, 200_000, 500_000];
+/** Thưởng 20% cho 100.000đ nạp đầu tiên (cộng dồn qua nhiều lần nạp), tối đa 20.000đ. */
+export const BONUS_CAP_BASE = 100_000;
+export const BONUS_RATE = 0.2;
+export const STORAGE_FREE_BYTES = 200 * 1024 * 1024;
+export const STORAGE_PACK_BYTES = 1024 * 1024 * 1024;
+export const STORAGE_PACK_PRICE = 15_000;
+export const STORAGE_PACK_DAYS = 30;
+export const KEEP_DAYS_FREE = 7;
+export const KEEP_DAYS_PACK = 30;
+/** Số video tối đa của một run khi "Số video tối đa" = 0 (Gemini tự quyết), để giữ chỗ credit. */
+export const MAX_VIDEOS_PER_RUN = 10;
+/** Đơn nạp chưa trả hết hạn sau (phút). */
+export const ORDER_TTL_MIN: Record<PayMethod, number> = { vietqr: 15, momo: 10 };
+
+export type KeyMode = "acme" | "own";
+export type PayMethod = "vietqr" | "momo";
+
+export function priceFor(keys: KeyMode): number {
+  return keys === "own" ? PRICE_OWN_KEYS : PRICE_ACME_KEYS;
+}
+
+/** Thưởng cho một lần nạp, khi đã nạp `toppedUpBefore` từ trước. */
+export function topupBonus(amount: number, toppedUpBefore: number): number {
+  const eligible = Math.max(0, Math.min(amount, BONUS_CAP_BASE - toppedUpBefore));
+  return Math.round(eligible * BONUS_RATE);
+}
+
+/** Nội dung chuyển khoản của một đơn nạp: "ACME 8F3K2Q". */
+export function transferContent(code: string): string {
+  return `ACME ${code}`;
+}
+
+// ----- Dữ liệu API -----
+
+export type AuthMethod = "google" | "phone" | "dev";
+
+export interface UserDto {
+  id: number;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  authMethod: AuthMethod;
+  preferredKeys: KeyMode;
+  /** Đã đồng ý điều khoản trước lần chạy đầu tiên. */
+  termsAccepted: boolean;
+  createdAt: string;
+  /** Phiên do admin mở để vào tài khoản này (backdoor). */
+  impersonated: boolean;
+}
+
+export interface StorageDto {
+  usedBytes: number;
+  quotaBytes: number;
+  packUntil: string | null;
+  /** Số ngày giữ video hiện tại (7, hoặc 30 khi có gói dung lượng). */
+  keepDays: number;
+}
+
+export interface WalletDto {
+  paid: number;
+  free: number;
+  balance: number;
+  /** Credit đang giữ chỗ cho các run chưa xong. */
+  held: number;
+  /** balance - held: số dùng được cho run mới. */
+  available: number;
+  inFirstWeek: boolean;
+  firstWeekEndsAt: string;
+  freeVideosLeft: number;
+  freeVideosTotal: number;
+  nextWeeklyResetAt: string;
+  toppedUp: number;
+  bonusLeft: number;
+  /** Tổng bonus credit đã nhận (đã cộng vào credit đã nạp), theo từng nguồn. */
+  bonusTotal: number;
+  bonuses: BonusDto[];
+  storage: StorageDto;
+  /** Key của Acme đang tạm dừng (chạm trần chi phí tháng hoặc admin tắt). */
+  acmeKeysBusy: boolean;
+}
+
+/**
+ * Nguồn bonus credit. Hiện chỉ có "topup" (thưởng nạp lần đầu); chiến dịch mới (vd. "form") thì thêm vào đây
+ * và ghi `meta.bonus` + `meta.bonusSource` vào dòng ledger cộng credit.
+ */
+export type BonusSource = "topup";
+
+export interface BonusDto {
+  source: BonusSource;
+  amount: number;
+}
+
+export interface MeDto {
+  user: UserDto;
+  wallet: WalletDto;
+}
+
+export type TxKind = "weekly" | "topup" | "run" | "run_failed" | "storage" | "adjust" | "refund";
+
+export interface TxDto {
+  id: number;
+  kind: TxKind;
+  at: string;
+  paidDelta: number;
+  freeDelta: number;
+  /** paidDelta + freeDelta */
+  amount: number;
+  runId: number | null;
+  orderCode: string | null;
+  actor: "system" | "user" | "admin";
+  note: string | null;
+  meta: {
+    videos?: number;
+    freeVideos?: number;
+    keys?: KeyMode;
+    method?: PayMethod;
+    bonus?: number;
+    until?: string;
+    [k: string]: unknown;
+  };
+}
+
+export interface TxListDto {
+  items: TxDto[];
+  total: number;
+}
+
+export type OrderStatus = "pending" | "paid" | "expired" | "cancelled";
+
+export interface BankInfo {
+  /** Tên hiển thị ("MB Bank"). */
+  name: string;
+  /** Mã ngân hàng cho ảnh VietQR ("MBBank"). */
+  code: string;
+  account: string;
+  holder: string;
+}
+
+export interface TopupOrderDto {
+  code: string;
+  amount: number;
+  /** Thưởng dự kiến lúc tạo đơn; khi đã trả là thưởng thực nhận. */
+  bonus: number;
+  method: PayMethod;
+  status: OrderStatus;
+  createdAt: string;
+  expiresAt: string;
+  paidAt: string | null;
+  transferContent: string;
+  bank: BankInfo | null;
+  /** Số dư sau khi cộng (khi đã trả). */
+  balanceAfter: number | null;
+  /** Server cho phép bấm "Mô phỏng đã nhận tiền" (staging). */
+  simulate: boolean;
+}
+
+export interface CreateTopupRequest {
+  amount: number;
+  method: PayMethod;
+}
+
+/** Tiền và dung lượng của một run (gắn vào RunSummaryDto). */
+export interface RunBillingDto {
+  keyMode: KeyMode;
+  /** Credit đang giữ chỗ (run chưa xong). */
+  held: number;
+  /** null: chưa tính (run chưa xong). 0: miễn phí / không tính phí. */
+  charged: number | null;
+  chargedVideos: number | null;
+  /** Số video dùng lượt miễn phí tuần đầu. */
+  freeVideos: number;
+  /** Lượt miễn phí tuần đầu đang giữ chỗ (run chưa xong). */
+  freeVideosHeld: number;
+  refunded: number;
+  /** Video final được giữ tới lúc này (null: run chưa xong hoặc chưa thành công). */
+  keptUntil: string | null;
+  /** Đã xoá file khi hết hạn lưu (hoặc admin xoá). */
+  filesDeletedAt: string | null;
+}
+
+export interface AuthConfigDto {
+  /** Đăng nhập Google thật chưa có: staging dùng đăng nhập dev bằng email. */
+  devLogin: boolean;
+  /** OTP không gửi SMS thật: server trả mã trong phản hồi. */
+  otpDev: boolean;
+}
+
+export interface OtpStartDto {
+  phone: string;
+  resendAfterS: number;
+  /** Chỉ có ở staging (không gửi SMS thật). */
+  devCode?: string;
+}

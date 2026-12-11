@@ -33,22 +33,30 @@ ORDER of scene numbers for each one. This script then checks the plan:
       topic that was left does not come back (short opening and closing blocks excepted)
 If a rule is broken, the exact problems are sent back to Gemini (same
 conversation, clips included) to fix, up to ANSWER_ATTEMPTS times.
+With --continue (the app, see continuation.py) a run goes on from the last plan of the
+previous run: its problems are sent back in that conversation (reorder_continue.json),
+as long as the request is the same. A failed run reports how many of the last plan's videos
+are fine on their own ("salvage:" line, see good_videos); --salvage writes reorder.json with
+only those videos, without calling Gemini.
 All timestamps are computed from scenelog.json, never taken from Gemini.
 
 Environment:
     GEMINI_API_KEY   required (put it in .env)
     GEMINI_MODEL     optional, default below
     REORDER_TARGET_VIDEOS  optional: make at most this many videos (see video_policy);
-                     empty = Gemini decides
-    REORDER_MIN_VIDEOS     optional: ... and at least this many; empty = exactly the target
+                     0 or empty = Gemini decides
+    REORDER_MIN_VIDEOS     optional: ... and at least this many; 0 or empty = exactly the target
     REORDER_USE_ALL_SCENES optional: 1 = every scene must be used, 0 (default) = the best ones
     REORDER_MAX_SWITCH_PERCENT   optional: MAX_SWITCH_RATIO in percent, default 45; 100 = no limit
     REORDER_KEEP_TOPICS_TOGETHER optional: 1 (default) = a topic never comes back, 0 = rule off
     REORDER_MAX_ATTEMPTS         optional: ANSWER_ATTEMPTS, Gemini calls for a valid plan, default 4
-    TARGET_VIDEO_S   optional: target length of each video in seconds, default 15
-                     (allowed range follows it, see video_length); 0 = the source length
-                     is the target (same range formula), and scenes may be shared
-                     by any number of videos
+    GEMINI_ANSWER_ATTEMPTS       optional, set by the app (= 1): wins over REORDER_MAX_ATTEMPTS
+    TARGET_VIDEO_S   optional: target length of each video in seconds, default 15;
+                     0 = the source length is the target (range: source +/- 5 s), and scenes
+                     may be shared by any number of videos
+    TARGET_VIDEO_MIN_S, TARGET_VIDEO_MAX_S  optional: shortest / longest video in seconds
+                     (see video_length); empty = target - 5 / target + 5. Not used with
+                     TARGET_VIDEO_S=0
     REORDER_MAX_SCENE_USES      optional: MAX_SCENE_USES, default 2
     REORDER_MAX_SHARED_PERCENT  optional: MAX_SHARED_RATIO in percent, default 50
     REORDER_MAX_SHARED_RUN_S    optional: MAX_SHARED_RUN_S in seconds, default 3
@@ -93,6 +101,7 @@ import base64
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import time
@@ -106,18 +115,22 @@ try:  # python -m post_process.gemini_reorder
                                             E_UNEXPECTED, GeminiError, format_error, http_error,
                                             is_daily_quota, parse_retry_after)
     from post_process.job_stats import stats_path, update_stats
+    from post_process.continuation import answer_attempts, fingerprint, load_state, report_salvage, save_state
+    from post_process.errors import E_NO_GOOD_VIDEOS
 except ImportError:  # python post_process/gemini_reorder.py
     from gemini_errors import (E_AUTH, E_INVALID_ANSWER, E_NETWORK, E_NO_OUTPUT, E_UNEXPECTED,
                                GeminiError, format_error, http_error, is_daily_quota, parse_retry_after)
     from job_stats import stats_path, update_stats
+    from continuation import answer_attempts, fingerprint, load_state, report_salvage, save_state
+    from errors import E_NO_GOOD_VIDEOS
 
 DEFAULT_MODEL = "gemini-3.8-flash"
 API_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 KEY_PLACEHOLDER = "your-gemini-api-key-here"
 
-# Output video rules. TARGET_VIDEO_S comes from .env (see video_length); MAX/MIN follow it.
+# Output video rules, from .env (see video_length).
 DEFAULT_TARGET_VIDEO_S = 15.0
-VIDEO_S_TOLERANCE = 5.0  # allowed distance from the target, both ways
+VIDEO_S_TOLERANCE = 5.0  # min/max when TARGET_VIDEO_MIN_S / TARGET_VIDEO_MAX_S are not set
 TARGET_VIDEO_S = DEFAULT_TARGET_VIDEO_S
 MAX_VIDEO_S = TARGET_VIDEO_S + VIDEO_S_TOLERANCE    # 20 s by default
 MIN_VIDEO_S = TARGET_VIDEO_S - VIDEO_S_TOLERANCE    # 10 s by default
@@ -284,7 +297,7 @@ def log(message: str) -> None:
 
 
 def whole_number(name: str) -> int | None:
-    """A whole number of at least 1 from the environment, or None when empty."""
+    """A whole number of at least 1 from the environment, or None when empty or 0 (= not set)."""
     raw = os.environ.get(name, "").strip()
     if not raw:
         return None
@@ -292,9 +305,9 @@ def whole_number(name: str) -> int | None:
         value = int(raw)
     except ValueError as exc:
         raise ReorderError(f"{name} must be a whole number: {raw!r}") from exc
-    if value < 1:
-        raise ReorderError(f"{name} must be at least 1: {value}")
-    return value
+    if value < 0:
+        raise ReorderError(f"{name} must be 0 or more: {value}")
+    return value or None
 
 
 def target_videos() -> int | None:
@@ -303,7 +316,7 @@ def target_videos() -> int | None:
 
 
 def min_video_count(target: int | None) -> int | None:
-    """REORDER_MIN_VIDEOS: fewest videos to make; empty = exactly the target."""
+    """REORDER_MIN_VIDEOS: fewest videos to make; empty or 0 = exactly the target."""
     value = whole_number("REORDER_MIN_VIDEOS")
     return target if value is None or target is None else min(value, target)
 
@@ -332,29 +345,45 @@ def coherence_limits() -> None:
 
 
 def video_length() -> None:
-    """TARGET_VIDEO_S from the environment (.env): target length of each video, in seconds.
+    """Length of each video, in seconds, from the environment (.env).
 
-    Empty = DEFAULT_TARGET_VIDEO_S. Each video must then last between
-    target - VIDEO_S_TOLERANCE and target + VIDEO_S_TOLERANCE
-    (15 -> 10..20 s, 10 -> 5..15 s, 30 -> 25..35 s).
-    0 = the source length (FULL_SOURCE): set by use_full_source once the scenes are loaded.
+    TARGET_VIDEO_S      target; empty = DEFAULT_TARGET_VIDEO_S.
+                        0 = the source length (FULL_SOURCE): set by use_full_source once the
+                        scenes are loaded; the minimum and maximum below are then not used.
+    TARGET_VIDEO_MIN_S  shortest video; empty = target - VIDEO_S_TOLERANCE.
+    TARGET_VIDEO_MAX_S  longest video; empty = target + VIDEO_S_TOLERANCE.
+    Needs 1 <= minimum <= target <= maximum (for example 12 / 20 / 30).
     """
     global TARGET_VIDEO_S, MAX_VIDEO_S, MIN_VIDEO_S, FULL_SOURCE
-    raw = os.environ.get("TARGET_VIDEO_S", "").strip()
-    try:
-        target = float(raw) if raw else DEFAULT_TARGET_VIDEO_S
-    except ValueError as exc:
-        raise ReorderError(f"TARGET_VIDEO_S must be a number of seconds: {raw!r}") from exc
+
+    def seconds(name: str, default: float | None) -> float | None:
+        raw = os.environ.get(name, "").strip()
+        if not raw:
+            return default
+        try:
+            value = float(raw)
+        except ValueError as exc:
+            raise ReorderError(f"{name} must be a number of seconds: {raw!r}") from exc
+        if not math.isfinite(value) or value < 0:
+            raise ReorderError(f"{name} must be a number of seconds, 0 or more: {raw!r}")
+        return value
+
+    target = seconds("TARGET_VIDEO_S", DEFAULT_TARGET_VIDEO_S)
     if target == 0:
         FULL_SOURCE = True
         MAX_VIDEO_S = math.inf  # no limit until the source length is known
         return
-    if not math.isfinite(target) or target - VIDEO_S_TOLERANCE < 1:
-        raise ReorderError(f"TARGET_VIDEO_S must be 0 (full source) or at least "
-                           f"{VIDEO_S_TOLERANCE + 1:.0f}: {raw!r}")
-    TARGET_VIDEO_S = target
-    MAX_VIDEO_S = target + VIDEO_S_TOLERANCE
-    MIN_VIDEO_S = target - VIDEO_S_TOLERANCE
+    low = seconds("TARGET_VIDEO_MIN_S", None)
+    high = seconds("TARGET_VIDEO_MAX_S", None)
+    low = target - VIDEO_S_TOLERANCE if low is None else low
+    high = target + VIDEO_S_TOLERANCE if high is None else high
+    if low < 1:
+        raise ReorderError(f"Shortest video must be at least 1 s: TARGET_VIDEO_MIN_S={low:g} "
+                           f"(TARGET_VIDEO_S={target:g}; empty minimum = target - {VIDEO_S_TOLERANCE:g})")
+    if not low <= target <= high:
+        raise ReorderError(f"Video length needs minimum <= target <= maximum: "
+                           f"{low:g} / {target:g} / {high:g} s (TARGET_VIDEO_MIN_S / TARGET_VIDEO_S / TARGET_VIDEO_MAX_S)")
+    TARGET_VIDEO_S, MIN_VIDEO_S, MAX_VIDEO_S = target, low, high
 
 
 def reuse_limits() -> None:
@@ -1083,22 +1112,87 @@ def write_json(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
+VIDEO_REF = re.compile(r"[Vv]ideo (\d+)(?: và (\d+))?")
+VIDEO_LIST = re.compile(r"video \[([\d, ]+)\]")
+
+
+def good_videos(answer: dict, scenes: list[dict], policy: dict) -> tuple[list[int], dict[int, list[str]]]:
+    """The videos of a plan that can be kept when the plan as a whole breaks the rules.
+
+    Rules about the whole plan (number of videos, every scene used) are dropped: the user accepts
+    fewer videos. A video breaking its own rules is dropped; of two videos breaking a rule together
+    (too much shared), the one named in more problems goes, until what is left breaks nothing.
+    Returns (0-based indexes kept, {0-based index dropped: its problems}).
+    """
+    videos = answer.get("videos") if isinstance(answer.get("videos"), list) else []
+    relaxed = {**policy, "count": None, "cover_all": False}
+    topic_notes = set(read_topics(answer, {s["scene_number"]: s["duration"] for s in scenes})[1])
+    keep = list(range(len(videos)))
+    dropped: dict[int, list[str]] = {}
+    while keep:
+        problems = [p for p in find_problems({**answer, "videos": [videos[i] for i in keep]}, scenes, relaxed)
+                    if p not in topic_notes]
+        blame: dict[int, list[str]] = {}
+        for problem in problems:
+            named = {int(n) for m in VIDEO_REF.finditer(problem) for n in m.groups() if n}
+            named |= {int(n) for m in VIDEO_LIST.finditer(problem) for n in m.group(1).split(",") if n.strip()}
+            for n in named:
+                if 1 <= n <= len(keep):
+                    blame.setdefault(keep[n - 1], []).append(problem)
+        if not blame:
+            break
+        worst = max(blame, key=lambda i: (len(blame[i]), i))
+        dropped[worst] = blame[worst]
+        keep.remove(worst)
+    return keep, dropped
+
+
+def salvaged_answer(state: dict, request: str, scenes: list[dict], policy: dict) -> dict:
+    """--salvage: the last plan of the previous runs with only its good videos (no Gemini call)."""
+    answer = state.get("answer") if state.get("request") == request else None
+    if not isinstance(answer, dict):
+        raise ReorderError("Nothing to keep: no plan from a previous run with these settings", E_NO_GOOD_VIDEOS)
+    videos = answer.get("videos") or []
+    keep, dropped = good_videos(answer, scenes, policy)
+    if not keep:
+        raise ReorderError("Nothing to keep: every video of the last plan breaks the rules", E_NO_GOOD_VIDEOS)
+    for i, problems in sorted(dropped.items()):
+        log(f"Video {i + 1} left out: " + "; ".join(problems))
+    log(f"Keeping {len(keep)} of {len(videos)} videos of the last plan: {[i + 1 for i in keep]}")
+    return {**answer, **(state.get("source") or {}), "videos": [videos[i] for i in keep],
+            "salvaged": {"kept": [i + 1 for i in keep], "total": len(videos),
+                         "dropped": {str(i + 1): p for i, p in sorted(dropped.items())}}}
+
+
 def plan_videos(body: dict, scenes: list[dict], model: str, api_key: str, response_file: Path,
-                policy: dict) -> dict:
+                policy: dict, state_file: Path, carried: dict | None = None) -> dict:
     """Ask Gemini, feeding rule violations back into the same conversation.
 
-    Every attempt (raw response, problems, fix prompt) is saved to response_file.
+    Every attempt (raw response, problems, fix prompt) is saved to response_file. `carried` is the
+    last plan of the previous run (--continue): its problems are sent first, in its conversation.
+    A failed run leaves its last plan in state_file for the next run; a valid plan removes it.
     """
     log_data = {"model": model, "attempts": []}
     problems: list[str] = []
     source: dict[str, str] = {}  # SOURCE_KEYS of the first answer that has them (fixes leave them empty)
+    request = fingerprint(body)
+    done = 0
+    if carried:
+        previous = load_state(response_file)
+        log_data["attempts"] = previous.get("attempts") or []
+        done = int(carried.get("attempts") or len(log_data["attempts"]))
+        source = dict(carried.get("source") or {})
+        problems = list(carried.get("problems") or [])
+        body["contents"] = body["contents"][:1] + [carried["model_turn"],
+                                                   {"role": "user", "parts": [{"text": carried["fix_prompt"]}]}]
+        log(f"Continuing the previous plan ({done} answer(s) so far): sending its problems back")
 
     def record(entry: dict) -> None:
         log_data["attempts"].append(entry)
         write_json(response_file, log_data)
 
-    for attempt in range(1, ANSWER_ATTEMPTS + 1):
-        log(f"Calling {model} (attempt {attempt}/{ANSWER_ATTEMPTS})")
+    for attempt in range(done + 1, done + ANSWER_ATTEMPTS + 1):
+        log(f"Calling {model} (answer {attempt}, {attempt - done}/{ANSWER_ATTEMPTS} in this run)")
         try:
             response = call_gemini(body, model, api_key)
         except ReorderError as exc:
@@ -1115,7 +1209,9 @@ def plan_videos(body: dict, scenes: list[dict], model: str, api_key: str, respon
             problems = [str(exc)]
             log(problems[0])
             record({**entry, "problems": problems})
-            continue  # nothing usable to correct; ask again from scratch
+            state_file.unlink(missing_ok=True)  # nothing usable to correct: the next run starts over
+            body["contents"] = body["contents"][:1]
+            continue
 
         for key in SOURCE_KEYS:
             source.setdefault(key, "")
@@ -1123,12 +1219,21 @@ def plan_videos(body: dict, scenes: list[dict], model: str, api_key: str, respon
         problems = find_problems(answer, scenes, policy)
         if not problems:
             record({**entry, "accepted": True, "problems": []})
+            state_file.unlink(missing_ok=True)
             return {**answer, **source}
         log("Plan breaks the rules:\n  " + "\n  ".join(problems))
         fix = FIX_PROMPT.format(problems="\n".join(f"- {p}" for p in problems), **rule_values(scenes, policy))
         record({**entry, "problems": problems, "fix_prompt": fix})
+        good = len(good_videos(answer, scenes, policy)[0])
+        save_state(state_file, {"request": request, "attempts": attempt, "model_turn": model_turn,
+                                "fix_prompt": fix, "problems": problems, "source": source,
+                                "answer": answer, "good": good,
+                                "total": len(answer.get("videos") or []) if isinstance(answer.get("videos"), list) else 0})
         body["contents"] = body["contents"][:1] + [model_turn, {"role": "user", "parts": [{"text": fix}]}]
-    raise ReorderError(f"No valid plan after {ANSWER_ATTEMPTS} attempts: {'; '.join(problems)}", E_INVALID_ANSWER)
+    last = load_state(state_file)
+    report_salvage(int(last.get("good") or 0), int(last.get("total") or 0))
+    raise ReorderError(f"No valid plan after {ANSWER_ATTEMPTS} attempt(s) in this run: {'; '.join(problems)}",
+                       E_INVALID_ANSWER, answers=done + ANSWER_ATTEMPTS)
 
 
 def main() -> int:
@@ -1138,6 +1243,10 @@ def main() -> int:
     parser.add_argument("clips_dir", type=Path, help="Directory with compressed <N>.mp4 clips")
     parser.add_argument("output_json", type=Path, help="Where to write the video plans")
     parser.add_argument("--dry-run", action="store_true", help="Only write the request body, do not call Gemini")
+    parser.add_argument("--continue", dest="resume", action="store_true",
+                        help="Go on from the last plan of the previous run (reorder_continue.json)")
+    parser.add_argument("--salvage", action="store_true",
+                        help="No Gemini call: keep only the good videos of the last plan (reorder_continue.json)")
     args = parser.parse_args()
 
     scenelog = args.scenelog_json.expanduser().resolve()
@@ -1146,6 +1255,7 @@ def main() -> int:
     model = os.environ.get("GEMINI_MODEL", "").strip() or DEFAULT_MODEL
     request_file = output.with_name("request.json")
     response_file = output.with_name("gem_response.json")
+    state_file = output.with_name("reorder_continue.json")
 
     try:
         if output in (request_file, response_file):
@@ -1153,7 +1263,7 @@ def main() -> int:
         video_length()  # before load_scenes: it checks scenes against MAX_VIDEO_S
         reuse_limits()
         coherence_limits()
-        ANSWER_ATTEMPTS = whole_number("REORDER_MAX_ATTEMPTS") or ANSWER_ATTEMPTS
+        ANSWER_ATTEMPTS = answer_attempts(whole_number("REORDER_MAX_ATTEMPTS") or ANSWER_ATTEMPTS)
         scenes = load_scenes(scenelog)
         if FULL_SOURCE:
             use_full_source(scenes)
@@ -1184,16 +1294,25 @@ def main() -> int:
         if not api_key or api_key == KEY_PLACEHOLDER:
             raise ReorderError("GEMINI_API_KEY is not set (fill it in .env, then recreate the container)", E_AUTH)
 
+        salvage = salvaged_answer(load_state(state_file), fingerprint(body), scenes, policy) if args.salvage else None
+        carried = load_state(state_file) if args.resume and not salvage else {}
+        if carried and (carried.get("request") != fingerprint(body) or not carried.get("model_turn")):
+            log("The previous plan was made for other settings or inputs: starting over")
+            carried = {}
         # Drop results of a previous run so the files always belong together.
         output.unlink(missing_ok=True)
-        response_file.unlink(missing_ok=True)
+        if not carried and not salvage:
+            response_file.unlink(missing_ok=True)
+            state_file.unlink(missing_ok=True)
         stats_file = stats_path(output.parent)
         update_stats(stats_file, "overlaps", None)
         update_stats(stats_file, "source_overlaps", None)
         update_stats(stats_file, "coherence", None)
 
-        answer = plan_videos(body, scenes, model, api_key, response_file, policy)
+        answer = salvage or plan_videos(body, scenes, model, api_key, response_file, policy, state_file, carried or None)
         result = build_output(answer, scenes, model, policy)
+        if salvage:
+            result["salvaged"] = salvage["salvaged"]  # which videos of the last plan were kept / left out
         log(", ".join(f"video {v['video_index']}: {v['total_duration']:.1f}s" for v in result["videos"]))
         overlaps = find_overlaps(result["videos"])
         source_overlaps = find_source_overlaps(result["videos"], sum(s["duration"] for s in scenes))

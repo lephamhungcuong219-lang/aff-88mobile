@@ -51,14 +51,26 @@ from scenedetect.output import write_scene_list
 try:  # python -m post_process.split_video
     from post_process import jump_cuts, scene_cuts
     from post_process.job_stats import stats_path, update_stats
+    from post_process.errors import (E_BAD_FILE, E_DISK, E_FFMPEG, E_INPUT, E_MISSING_FILE, E_UNEXPECTED, ScriptError,
+                                     error_lines)
+    from post_process.progress import progress
 except ImportError:  # python post_process/split_video.py
     import jump_cuts
     import scene_cuts
     from job_stats import stats_path, update_stats
+    from errors import (E_BAD_FILE, E_DISK, E_FFMPEG, E_INPUT, E_MISSING_FILE, E_UNEXPECTED, ScriptError,
+                        error_lines)
+    from progress import progress
 
 MIN_SCENE_LEN = "0.6s"  # PySceneDetect: fast cuts closer than this are left out (its CLI default)
 # Same encoding as PySceneDetect's split-video.
 ENCODE = ["-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac", "-sn"]
+
+
+class SplitError(ScriptError):
+    """A failure with an error code (errors.py) and a reason for the log."""
+
+    default_code = E_INPUT
 
 
 def _convert_value(value: str):
@@ -141,9 +153,9 @@ def seconds_setting(name: str, default: float) -> float:
     try:
         value = float(raw) if raw else default
     except ValueError as exc:
-        raise ValueError(f"{name} must be a number of seconds: {raw!r}") from exc
+        raise SplitError(f"{name} must be a number of seconds: {raw!r}", E_INPUT, setting=name) from exc
     if not math.isfinite(value) or value < 0:
-        raise ValueError(f"{name} must be a number of seconds, 0 or more: {raw!r}")
+        raise SplitError(f"{name} must be a number of seconds, 0 or more: {raw!r}", E_INPUT, setting=name)
     return value
 
 
@@ -153,7 +165,8 @@ def scene_limits() -> tuple[float, float, float]:
     part_s = seconds_setting("SCENE_PART_S", 1.45)
     trim_s = seconds_setting("SCENE_TRIM_S", 0.3)
     if 0 < max_s < 2 * scene_cuts.MIN_SCENE_S:
-        raise ValueError(f"SCENE_MAX_S must be 0 or at least {2 * scene_cuts.MIN_SCENE_S:g}: {max_s:g}")
+        raise SplitError(f"SCENE_MAX_S must be 0 or at least {2 * scene_cuts.MIN_SCENE_S:g}: {max_s:g}", E_INPUT,
+                         setting="SCENE_MAX_S")
     # A part is never above the maximum, and never so small that scenes get too short.
     return max_s, max(2 * scene_cuts.MIN_SCENE_S, min(part_s or max_s, max_s)), trim_s
 
@@ -161,10 +174,12 @@ def scene_limits() -> tuple[float, float, float]:
 def find_scenes(video: Path) -> tuple[list[tuple[FrameTimecode, FrameTimecode]], dict]:
     """Scenes of both detectors together, and what each one found (stats.json -> "scene_detection")."""
     max_s, part_s, trim_s = scene_limits()
+    progress(note="split.detect")
     base = detect(str(video), AdaptiveDetector(min_scene_len=MIN_SCENE_LEN), start_in_scene=True)
     if not base:
-        raise RuntimeError("PySceneDetect found no frames")
+        raise SplitError("PySceneDetect found no frames", E_BAD_FILE, file=video.name)
     clock = base[0][0]
+    progress(note="split.cuts")
     frames, times = scene_cuts.read_frames(video)
     cut_frames = scene_cuts.find_cuts(frames)
     dissolve_frames = scene_cuts.find_dissolves(frames, float(clock.frame_rate), cut_frames)
@@ -200,17 +215,27 @@ def find_scenes(video: Path) -> tuple[list[tuple[FrameTimecode, FrameTimecode]],
 def split(video: Path, scenes: list[tuple[FrameTimecode, FrameTimecode]], output: Path) -> None:
     """Write every scene to <output>/<N>.mp4."""
     for number, (start, end) in enumerate(scenes, 1):
+        progress(number - 1, len(scenes), f"split.cut {number} {len(scenes)}")
         result = subprocess.run(
             ["ffmpeg", "-v", "error", "-nostdin", "-y", "-ss", str(start.seconds), "-i", str(video),
              "-t", str((end - start).seconds), *ENCODE, str(output / f"{number}.mp4")],
             capture_output=True, text=True, errors="replace", check=False)
         if result.returncode != 0:
-            raise RuntimeError(f"ffmpeg failed for scene {number}: {result.stderr.strip()[-2000:]}")
+            raise SplitError(f"ffmpeg failed for scene {number}: {result.stderr.strip()[-2000:]}", E_FFMPEG,
+                             file=f"{number}.mp4")
+    progress(len(scenes), len(scenes), f"split.done {len(scenes)}")
 
 
-def fail(reason: str, log: Path | None = None, details: str = "") -> int:
-    """Report a failure: reason to stderr (+ log file), 'fail' to stdout."""
-    message = f"[split_scenes] {reason}"
+def fail(reason: str, log: Path | None = None, details: str = "", code: str = E_UNEXPECTED,
+         error: BaseException | None = None, **params: object) -> int:
+    """Report a failure: error lines (errors.py) to stderr (+ log file), 'fail' to stdout.
+    `error`: the exception behind it; a ScriptError brings its own code, an OSError means E_DISK."""
+    if isinstance(error, ScriptError):
+        code, params, reason = error.code, {**params, **error.params}, f"{reason}: {error}"
+    elif isinstance(error, OSError):
+        code, reason = E_DISK, f"{reason}: {error}"
+    lines = error_lines("split_video", ScriptError(reason, code, **params))
+    message = "\n".join(lines)
     print(message, file=sys.stderr)
     if details:
         print(details, file=sys.stderr)
@@ -236,7 +261,7 @@ def main() -> int:
     output = args.output_dir.expanduser().resolve()
 
     if not video.is_file():
-        return fail(f"Input video not found: {video} (cwd: {Path.cwd()})")
+        return fail(f"Input video not found: {video} (cwd: {Path.cwd()})", code=E_MISSING_FILE, file=video.name)
 
     meta_dir = output.parent  # CSV, JSON and log live next to output_dir
     log = meta_dir / "runlog.txt"
@@ -263,8 +288,8 @@ def main() -> int:
             split(video, found, output)
             with csv.open("w", encoding="utf-8", newline="") as f:
                 write_scene_list(f, found)
-        except Exception:
-            return fail(f"Could not split {video}", log, traceback.format_exc())
+        except Exception as exc:  # noqa: BLE001
+            return fail(f"Could not split {video}", log, traceback.format_exc(), error=exc)
         log.write_text("\n".join([
             f"PySceneDetect: {report['scenedetect_scenes']} scenes",
             f"OpenCV: {report['opencv_cuts']} cuts, {len(report['opencv_cuts_added'])} added: "
@@ -277,30 +302,31 @@ def main() -> int:
 
         try:
             scenes = csv_to_json(csv, json_file)
-        except Exception:
-            return fail(f"Could not convert {csv} to JSON", log, traceback.format_exc())
+        except Exception as exc:  # noqa: BLE001
+            return fail(f"Could not convert {csv} to JSON", log, traceback.format_exc(), error=exc)
 
         # Only a help for gemini_reorder: without the file that rule is not applied.
         try:
+            progress(note="split.jumps")
             pairs = jump_cuts.find_jump_cuts(output, [s["scenes"] for s in report["long_shots_split"]])
             jump_file.write_text(json.dumps({"pairs": pairs}), encoding="utf-8")
             report["jump_cut_pairs"] = len(pairs)
         except Exception:
-            print(f"[split_scenes] WARNING: could not look for jump cuts\n{traceback.format_exc()}", file=sys.stderr)
+            print(f"[split_video] WARNING: could not look for jump cuts\n{traceback.format_exc()}", file=sys.stderr)
 
         try:
             stats = long_scene_stats(scenes)
             # New scenes: start stats.json over (overlaps of an older plan no longer apply).
             update_stats(stats_path(meta_dir), "long_scenes", stats, reset=True)
             update_stats(stats_path(meta_dir), "scene_detection", report)
-        except Exception:
-            return fail(f"Could not write {stats_path(meta_dir)}", log, traceback.format_exc())
+        except Exception as exc:  # noqa: BLE001
+            return fail(f"Could not write {stats_path(meta_dir)}", log, traceback.format_exc(), error=exc)
 
         print(f"dir:{output}")  # always the first line: n8n reads it with /^dir:(.*)$/m
         print(long_scene_line(stats))
         return 0
-    except Exception:
-        return fail("Unexpected error", log, traceback.format_exc())
+    except Exception as exc:  # noqa: BLE001
+        return fail("Unexpected error", log, traceback.format_exc(), error=exc)
 
 
 if __name__ == "__main__":

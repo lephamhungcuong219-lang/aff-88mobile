@@ -68,6 +68,13 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+try:  # python -m post_process.remove_captions
+    from post_process.errors import E_BAD_FILE, E_FFMPEG, E_INPUT, E_MISSING_FILE, ScriptError, fail
+    from post_process.progress import progress
+except ImportError:  # python post_process/remove_captions.py
+    from errors import E_BAD_FILE, E_FFMPEG, E_INPUT, E_MISSING_FILE, ScriptError, fail
+    from progress import progress
+
 # Analysis
 ANALYSIS_WIDTH = 540
 SAMPLE_FPS = 8
@@ -145,8 +152,10 @@ FROST_EDGE_PX = 1.5       # anti-aliasing of the panel edge, in full-size pixels
 ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
 
 
-class CaptionError(Exception):
-    """A failure with a human-readable reason."""
+class CaptionError(ScriptError):
+    """A failure with an error code (errors.py) and a reason for the log."""
+
+    default_code = E_INPUT
 
 
 def log(message: str) -> None:
@@ -165,11 +174,12 @@ def probe(path: Path) -> dict:
     result = run(["ffprobe", "-v", "error", "-select_streams", "v:0",
                   "-show_entries", "stream=width,height,r_frame_rate:format=duration", "-of", "json", str(path)])
     if result.returncode != 0:
-        raise CaptionError(f"ffprobe failed for {path}: {result.stderr.decode(errors='replace').strip()}")
+        raise CaptionError(f"ffprobe failed for {path}: {result.stderr.decode(errors='replace').strip()}", E_FFMPEG,
+                           file=path.name)
     data = json.loads(result.stdout or b"{}")
     stream = (data.get("streams") or [{}])[0]
     if "width" not in stream:
-        raise CaptionError(f"No video stream in {path}")
+        raise CaptionError(f"No video stream in {path}", E_BAD_FILE, file=path.name)
     num, _, den = stream.get("r_frame_rate", "30/1").partition("/")
     return {
         "width": int(stream["width"]),
@@ -185,7 +195,8 @@ def decode(path: Path, vf: str, width: int, height: int) -> list[np.ndarray]:
     result = run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", vf,
                   "-f", "rawvideo", "-pix_fmt", "bgr24", "-"])
     if result.returncode != 0:
-        raise CaptionError(f"ffmpeg could not decode {path}: {result.stderr.decode(errors='replace').strip()}")
+        raise CaptionError(f"ffmpeg could not decode {path}: {result.stderr.decode(errors='replace').strip()}", E_FFMPEG,
+                           file=path.name)
     size = width * height * 3
     count = len(result.stdout) // size
     return list(np.frombuffer(result.stdout[: count * size], dtype=np.uint8).reshape(count, height, width, 3))
@@ -721,7 +732,8 @@ def process_clip(clip: Path, target: Path, info: dict, box: tuple, region: dict,
         if code != 0 or index == 0:
             encoder_log.seek(0)
             tmp.unlink(missing_ok=True)
-            raise CaptionError(f"Encoding failed for {clip.name}: {encoder_log.read().decode(errors='replace')[-2000:]}")
+            raise CaptionError(f"Encoding failed for {clip.name}: {encoder_log.read().decode(errors='replace')[-2000:]}",
+                               E_FFMPEG, file=clip.name)
     tmp.replace(target)
 
 
@@ -747,20 +759,21 @@ def main() -> int:
     preview_dir = args.preview.expanduser().resolve() if args.preview else None
     try:
         if not sources.is_dir():
-            raise CaptionError(f"Sources directory not found: {sources}")
+            raise CaptionError(f"Sources directory not found: {sources}", E_MISSING_FILE, file=sources.name)
         if out_dir == sources:
             raise CaptionError("output_dir must differ from sources_dir (originals must be kept)")
         clips = sorted((p for p in sources.iterdir()
                         if p.is_file() and p.suffix.lower() == ".mp4" and p.stem.isdigit()),
                        key=lambda p: int(p.stem))
         if not clips:
-            raise CaptionError(f"No <N>.mp4 clips in {sources}")
+            raise CaptionError(f"No <N>.mp4 clips in {sources}", E_MISSING_FILE, file=sources.name)
 
         # Pass 1: candidate caption lines in sampled, downscaled frames of every clip, with
         # the normal and with the strict (core) text mask.
         infos: dict[str, dict] = {}
         tries = [{"core": core, "blocks": {}, "masks": {}} for core in (False, True)]
-        for clip in clips:
+        for number, clip in enumerate(clips, 1):
+            progress(number - 1, len(clips), f"captions.detect {number} {len(clips)}", every=0.5)
             info = probe(clip)
             a_h = int(round(info["height"] * ANALYSIS_WIDTH / info["width"] / 2)) * 2
             sampled = decode(clip, f"fps={SAMPLE_FPS},scale={ANALYSIS_WIDTH}:{a_h}", ANALYSIS_WIDTH, a_h)
@@ -771,6 +784,7 @@ def main() -> int:
                                                 for b in group_rows(find_lines(m))]
                 attempt["masks"][clip.name] = [np.packbits(m > 0, axis=1) for m in texts]  # 1 bit per pixel
 
+        progress(len(clips), len(clips), "captions.band")
         # Pass 2: keep candidates on the video's caption line; the mask finding more rows wins.
         for attempt in tries:
             attempt["line"] = dominant_line(attempt["blocks"], attempt["masks"])
@@ -807,7 +821,9 @@ def main() -> int:
         report["frame"] = {"width": first["width"], "height": first["height"]}
 
         counts = {"panel": 0, "fill": 0, "detect": 0}
-        for clip in clips:
+        for number, clip in enumerate(clips, 1):
+            if args.mode != "detect":  # detect only writes captions.json: nothing slow here
+                progress(number - 1, len(clips), f"captions.remove {number} {len(clips)}")
             info = infos[clip.name]
             target = out_dir / clip.name
             region = regions.get(clip.name)
@@ -862,14 +878,8 @@ def main() -> int:
         else:
             log(f"{len(clips)} clips: {counts['panel']} panel, {counts['fill']} fill, "
                 f"{len(clips) - found} without caption")
-    except CaptionError as exc:
-        log(str(exc))
-        print("fail")
-        return 1
-    except Exception as exc:  # noqa: BLE001 - always answer dir/fail
-        log(f"Unexpected error: {exc!r}")
-        print("fail")
-        return 1
+    except Exception as exc:  # noqa: BLE001 - always answer dir/fail; not a CaptionError -> E_UNEXPECTED
+        return fail("remove_captions", exc)
 
     print(f"dir:{out_dir}")
     return 0

@@ -1,0 +1,56 @@
+import { Module } from "@nestjs/common";
+import { AdminController, AdminSessionController } from "./admin/admin.controller.js";
+import { AdminGuard } from "./admin/admin.guard.js";
+import { AdminService } from "./admin/admin.service.js";
+import { ApifyService } from "./apify/apify.service.js";
+import { AuthController } from "./auth/auth.controller.js";
+import { UserGuard } from "./auth/auth.guard.js";
+import { AuthService } from "./auth/auth.service.js";
+import { BillingController, PaymentsController } from "./billing/billing.controller.js";
+import { BillingService } from "./billing/billing.service.js";
+import { SettingsService } from "./billing/settings.service.js";
+import { StorageService } from "./billing/storage.service.js";
+import { APP_CONFIG, loadConfig } from "./config/config.js";
+import { DbService } from "./db/db.service.js";
+import { HealthController } from "./health.controller.js";
+import { ProfilesController } from "./profiles/profiles.controller.js";
+import { AcmeKeysService } from "./profiles/acme-keys.service.js";
+import { ProfilesService } from "./profiles/profiles.service.js";
+import { PipelineService } from "./pipeline/pipeline.service.js";
+import { RetentionService } from "./retention/retention.service.js";
+import { ParamsController, RunsController } from "./runs/runs.controller.js";
+import { RunsRepository } from "./runs/runs.repository.js";
+import { RunsService } from "./runs/runs.service.js";
+
+@Module({
+  controllers: [
+    ParamsController,
+    RunsController,
+    ProfilesController,
+    AuthController,
+    BillingController,
+    PaymentsController,
+    AdminSessionController,
+    AdminController,
+    HealthController,
+  ],
+  providers: [
+    { provide: APP_CONFIG, useFactory: () => loadConfig() },
+    DbService,
+    RunsRepository,
+    ProfilesService,
+    AcmeKeysService,
+    ApifyService,
+    SettingsService,
+    StorageService,
+    BillingService,
+    AuthService,
+    UserGuard,
+    AdminGuard,
+    PipelineService,
+    RunsService,
+    RetentionService,
+    AdminService,
+  ],
+})
+export class AppModule {}

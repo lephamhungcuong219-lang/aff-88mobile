@@ -50,12 +50,21 @@ import subprocess
 import sys
 from pathlib import Path
 
+try:  # python -m post_process.render_videos
+    from post_process.errors import E_BAD_FILE, E_FFMPEG, E_INPUT, E_MISSING_FILE, E_OUTPUT_CHECK, ScriptError, fail
+    from post_process.progress import progress
+except ImportError:  # python post_process/render_videos.py
+    from errors import E_BAD_FILE, E_FFMPEG, E_INPUT, E_MISSING_FILE, E_OUTPUT_CHECK, ScriptError, fail
+    from progress import progress
+
 DURATION_TOLERANCE_S = 0.5  # fail when the rendered length differs more than this from the clips' sum
 CLIP_TOLERANCE_S = 0.25     # fail when a clip file differs more than this from its planned scene length
 
 
-class RenderError(Exception):
-    """A failure with a human-readable reason."""
+class RenderError(ScriptError):
+    """A failure with an error code (errors.py) and a reason for the log."""
+
+    default_code = E_INPUT
 
 
 def log(message: str) -> None:
@@ -71,13 +80,13 @@ def probe(path: Path) -> dict:
         capture_output=True, text=True, errors="replace", check=False,
     )
     if result.returncode != 0:
-        raise RenderError(f"ffprobe failed for {path}: {result.stderr.strip()}")
+        raise RenderError(f"ffprobe failed for {path}: {result.stderr.strip()}", E_FFMPEG, file=path.name)
     data = json.loads(result.stdout or "{}")
     streams = data.get("streams", [])
     video = next((s for s in streams if s.get("codec_type") == "video"), None)
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     if video is None:
-        raise RenderError(f"No video stream in {path}")
+        raise RenderError(f"No video stream in {path}", E_BAD_FILE, file=path.name)
     return {
         "width": int(video["width"]),
         "height": int(video["height"]),
@@ -160,18 +169,20 @@ def render_video(video: dict, sources_dir: Path, target: Path, audio: bool,
     """Render one video; return (rendered length, sum of the measured clip lengths)."""
     scenes = sorted(video.get("scenes") or [], key=lambda s: s.get("position", 0))
     if not scenes:
-        raise RenderError(f"Video {video.get('video_index')} has no scenes")
+        raise RenderError(f"Video {video.get('video_index')} has no scenes", E_BAD_FILE, file="reorder.json",
+                          video=video.get("video_index"))
     planned_count = video.get("scene_count")
     if planned_count is not None and int(planned_count) != len(scenes):
         raise RenderError(f"Video {video.get('video_index')}: scene_count {planned_count} "
-                          f"but {len(scenes)} scenes listed in reorder.json")
+                          f"but {len(scenes)} scenes listed in reorder.json", E_BAD_FILE, file="reorder.json",
+                          video=video.get("video_index"))
 
     clips = []
     for scene in scenes:
         name = Path(str(scene.get("source_file", ""))).name  # never leave sources_dir
         clip = sources_dir / name
         if not name or not clip.is_file():
-            raise RenderError(f"Missing clip for scene {scene.get('scene_number')}: {clip}")
+            raise RenderError(f"Missing clip for scene {scene.get('scene_number')}: {clip}", E_MISSING_FILE, file=clip.name)
         clips.append(clip)
     infos = [probe(clip) for clip in clips]
     for scene, clip, info in zip(scenes, clips, infos):
@@ -179,14 +190,14 @@ def render_video(video: dict, sources_dir: Path, target: Path, audio: bool,
         if planned and abs(info["video_duration"] - planned) > CLIP_TOLERANCE_S:
             raise RenderError(f"Clip {clip.name} (scene {scene.get('scene_number')}) lasts "
                               f"{info['video_duration']:.2f}s but the plan says {planned:.2f}s "
-                              f"(tolerance {CLIP_TOLERANCE_S}s): wrong or damaged clip")
+                              f"(tolerance {CLIP_TOLERANCE_S}s): wrong or damaged clip", E_BAD_FILE, file=clip.name)
 
     tmp = target.with_name(target.stem + ".rendering.mp4")
     command = build_command(clips, infos, tmp, audio, out_height)
     result = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False)
     if result.returncode != 0:
         tmp.unlink(missing_ok=True)
-        raise RenderError(f"ffmpeg failed for {target.name}:\n{result.stderr.strip()[-3000:]}")
+        raise RenderError(f"ffmpeg failed for {target.name}:\n{result.stderr.strip()[-3000:]}", E_FFMPEG, file=target.name)
     tmp.replace(target)
     return probe(target)["duration"], sum(info["video_duration"] for info in infos)
 
@@ -198,7 +209,8 @@ def render_checked(video: dict, clips_dir: Path, target: Path, audio: bool, heig
     duration, clips_total = render_video(video, clips_dir, target, audio, height)
     if abs(duration - clips_total) > DURATION_TOLERANCE_S:
         raise RenderError(f"{target.name} lasts {duration:.2f}s but its clips add up to {clips_total:.2f}s "
-                          f"(tolerance {DURATION_TOLERANCE_S}s): the join lost or added footage")
+                          f"(tolerance {DURATION_TOLERANCE_S}s): the join lost or added footage", E_OUTPUT_CHECK,
+                          file=target.name)
     planned = float(video.get("total_duration") or 0)
     log(f"{target.name}: {duration:.2f}s, {count} scenes (clips {clips_total:.2f}s, planned {planned:.2f}s)")
 
@@ -230,7 +242,7 @@ def main() -> int:
             raise RenderError(f"--prefix may contain only letters, digits, '_', '-', '.': {args.prefix!r}")
         for name, folder in (("Clips", clips_dir), ("Proxy clips", proxy_clips if proxy_dir else clips_dir)):
             if not folder.is_dir():
-                raise RenderError(f"{name} directory not found: {folder}")
+                raise RenderError(f"{name} directory not found: {folder}", E_MISSING_FILE, file=folder.name)
         if not reorder.is_file():
             raise RenderError(f"reorder_json must be the reorder.json file, got: {reorder}")
         if out_dir in (clips_dir, proxy_clips):
@@ -240,10 +252,10 @@ def main() -> int:
         try:
             plan = json.loads(reorder.read_text(encoding="utf-8-sig"))
         except (OSError, json.JSONDecodeError) as exc:
-            raise RenderError(f"Could not read {reorder}: {exc}") from exc
+            raise RenderError(f"Could not read {reorder}: {exc}", E_BAD_FILE, file=reorder.name) from exc
         videos = plan.get("videos") if isinstance(plan, dict) else None
         if not videos:
-            raise RenderError(f"No 'videos' in {reorder}")
+            raise RenderError(f"No 'videos' in {reorder}", E_BAD_FILE, file=reorder.name)
 
         # Check every clip of every video up front, so a missing folder fails before any rendering.
         needed = sorted({Path(str(s.get("source_file", ""))).name
@@ -256,25 +268,27 @@ def main() -> int:
                 hint = (" (remove_captions.py --mode detect writes no clips: use sources/)"
                         if folder.name == "clean" else "")
                 raise RenderError(f"{len(missing)}/{len(needed)} clips missing in {label} {folder}{hint}: "
-                                  f"{', '.join(missing[:10])}{' ...' if len(missing) > 10 else ''}")
+                                  f"{', '.join(missing[:10])}{' ...' if len(missing) > 10 else ''}", E_MISSING_FILE,
+                                  file=folder.name, count=len(missing))
 
         out_dir.mkdir(parents=True, exist_ok=True)
         if proxy_dir:
             proxy_dir.mkdir(parents=True, exist_ok=True)
         audio = not args.no_audio
+        total = len(videos) * (2 if proxy_dir else 1)  # each final video, and its proxy
+        done = 0
         for position, video in enumerate(videos, start=1):
             name = f"{args.prefix}video_{video.get('video_index', position)}.mp4"
+            progress(done, total, f"render.video {position} {len(videos)}")
             render_checked(video, clips_dir, out_dir / name, audio, args.height)
+            done += 1
             if proxy_dir:
+                progress(done, total, f"render.preview {position} {len(videos)}")
                 render_checked(video, proxy_clips, proxy_dir / f"proxy_{name}", audio, args.proxy_height)
-    except RenderError as exc:
-        log(str(exc))
-        print("fail")
-        return 1
-    except Exception as exc:  # noqa: BLE001 - always answer dir/fail
-        log(f"Unexpected error: {exc!r}")
-        print("fail")
-        return 1
+                done += 1
+        progress(done, total, f"render.done {len(videos)}")
+    except Exception as exc:  # noqa: BLE001 - always answer dir/fail; not a RenderError -> E_UNEXPECTED
+        return fail("render_videos", exc)
 
     print(f"dir:{out_dir}")
     if proxy_dir:

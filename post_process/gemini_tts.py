@@ -23,6 +23,13 @@ intonation flows naturally and the daily request limit goes ~7x further. Per vid
      (FASTER_STYLE, 1 extra request) and the shorter take is kept; still too long ->
      E_TOO_LONG
 
+One Gemini call per video per run (the app sets GEMINI_ANSWER_ATTEMPTS=1, see continuation.py):
+no immediate re-ask for bad audio and no immediate faster take; the video fails instead
+(E_NO_OUTPUT / E_TOO_LONG) and the next run with --continue keeps the videos already made
+for the same text and settings, gives each failed video its voice again and reads a video
+that was too long with FASTER_STYLE at once (tts_continue.json). A failed run reports how many
+videos have their voice ("salvage:" line); --salvage writes tts.json with only those, no request.
+
 Models: --model (default gemini-3.8-flash-tts), then --fallback-model (default
 gemini-3.1-flash-tts-preview; "" disables it). When a model reports its DAILY
 limit, it is dropped for the rest of the run and the same video is retried at once
@@ -83,10 +90,14 @@ try:  # python -m post_process.gemini_tts
     from post_process.gemini_errors import (E_AUTH, E_INPUT, E_NETWORK, E_NO_OUTPUT, E_QUOTA_DAILY,
                                             E_TOO_LONG, E_UNEXPECTED, GeminiError, format_error,
                                             http_error, is_daily_quota, parse_retry_after)
+    from post_process.continuation import answer_attempts, fingerprint, load_state, report_salvage, save_state
+    from post_process.errors import E_NO_GOOD_VIDEOS
 except ImportError:  # python post_process/gemini_tts.py
     from gemini_errors import (E_AUTH, E_INPUT, E_NETWORK, E_NO_OUTPUT, E_QUOTA_DAILY, E_TOO_LONG,
                                E_UNEXPECTED, GeminiError, format_error, http_error, is_daily_quota,
                                parse_retry_after)
+    from continuation import answer_attempts, fingerprint, load_state, report_salvage, save_state
+    from errors import E_NO_GOOD_VIDEOS
 
 API_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 DEFAULT_MODEL = "gemini-3.8-flash-tts"
@@ -103,7 +114,8 @@ REQUEST_TIMEOUT_S = 300
 HTTP_ATTEMPTS = 6
 MAX_RETRY_WAIT_S = 120    # a 429 asking to wait longer than this is not retried
 DEFAULT_RPM = 10          # requests per minute allowed per TTS model (Tier 1); env GEMINI_TTS_RPM
-BAD_AUDIO_RETRIES = 1     # re-ask the same model when the audio looks wrong (skipped/repeated text)
+ANSWER_ATTEMPTS = answer_attempts(2)  # takes per video in one run; 1 (the app) = no re-ask, no faster take
+BAD_AUDIO_RETRIES = ANSWER_ATTEMPTS - 1  # re-ask the same model when the audio looks wrong (skipped/repeated text)
 
 SILENCE_DB = -40.0        # below this a 10 ms frame counts as silence
 MIN_PAUSE_S = 0.01        # shortest silence considered as a line break. Kept tiny on purpose: TTS often
@@ -396,7 +408,8 @@ def voice_track(lines: list[str], style: str, voice: str, api_key: str, pool: Mo
 
 
 def render_video(video: dict, out_dir: Path, voice: str, accent: str, api_key: str, pool: ModelPool,
-                 lead: float, max_speedup: float) -> dict:
+                 lead: float, max_speedup: float, faster: bool = False) -> dict:
+    """One video's voice track. `faster`: the previous run found this voice too long, read faster at once."""
     index = video["video_index"]
     segments = video.get("segments") or []
     if not segments:
@@ -419,11 +432,12 @@ def render_video(video: dict, out_dir: Path, voice: str, accent: str, api_key: s
                  for i, (seg, (a, b)) in enumerate(zip(segments, bounds), start=1)]
         return trimmed, marks, sum(counts) / max(end - start, 1e-6), used_model, split
 
-    log(f"Video {index}: synthesising {len(lines)} lines in one request ({voice})")
-    track, timings, measured_rate, model, method = take(style)
-    faster_retry = False
+    log(f"Video {index}: synthesising {len(lines)} lines in one request ({voice}"
+        f"{', reading faster' if faster else ''})")
+    track, timings, measured_rate, model, method = take(f"{style} {FASTER_STYLE}".strip() if faster else style)
+    faster_retry = faster
     budget = duration - END_MARGIN_S
-    if duration and track.size / SAMPLE_RATE > budget * max_speedup:
+    if duration and track.size / SAMPLE_RATE > budget * max_speedup and not faster and ANSWER_ATTEMPTS > 1:
         # Too long even at the maximum speed-up (a slow voice): ask once more, same voice,
         # for a faster delivery, and keep the shorter of the two.
         log(f"Video {index}: {track.size / SAMPLE_RATE:.2f}s is too long for {duration:.2f}s "
@@ -499,7 +513,7 @@ def render_video(video: dict, out_dir: Path, voice: str, accent: str, api_key: s
         "faster_retry": faster_retry,
         "measured_rate": round(measured_rate, 2),
         "segments": timings,
-    }
+    }  # "request" is added by main()
     log(f"Video {index}: {model} / {voice}, {result['speech_duration']:.2f}s of voice for {duration:.2f}s of video "
         f"({measured_rate:.2f} syllables/s, lines split by {method})")
     return result
@@ -540,11 +554,16 @@ def main() -> int:
     parser.add_argument("--video", type=int, nargs="+", help="Only these video indexes")
     parser.add_argument("--lead", type=float, default=0.15, help="Silence before the voice starts (default 0.15)")
     parser.add_argument("--max-speedup", type=float, default=1.15, help="Max speed-up to fit the video (default 1.15)")
+    parser.add_argument("--continue", dest="resume", action="store_true",
+                        help="Keep the voices already made for the same text; retry the failed videos")
+    parser.add_argument("--salvage", action="store_true",
+                        help="No request: keep only the videos whose voice is already made, drop the others")
     args = parser.parse_args()
 
     source = args.voiceover_json.expanduser().resolve()
     out_dir = args.output_dir.expanduser().resolve()
     tts_file = source.with_name("tts.json")
+    state_file = source.with_name("tts_continue.json")
     model = args.model or os.environ.get("GEMINI_TTS_MODEL", "").strip() or DEFAULT_MODEL
     # Command line > .env (environment) > built-in default. An empty env value is meaningful
     # for the fallback model and the accent (= none), so only a MISSING variable uses the default.
@@ -592,29 +611,71 @@ def main() -> int:
         pool = ModelPool([m for m in dict.fromkeys([model, fallback]) if m], rpm)
         out_dir.mkdir(parents=True, exist_ok=True)
         results = {}
-        if args.video and tts_file.is_file():
+        if (args.video or args.resume or args.salvage) and tts_file.is_file():
             try:
                 results = {v["video_index"]: v for v in json.loads(tts_file.read_text(encoding="utf-8"))["videos"]}
             except (OSError, json.JSONDecodeError, KeyError, TypeError):
                 results = {}
+        # What a video's voice depends on: the same request gives an equivalent track
+        requests = {v["video_index"]: fingerprint({
+            "lines": [str(s.get("spoken", "")).strip() for s in v.get("segments") or []],
+            "style": v.get("tts_style"), "duration": v.get("duration"), "accent": args.accent,
+            "lead": args.lead, "max_speedup": args.max_speedup, "voices": voice_pool,
+        }) for v in videos}
+        def made(k: int) -> bool:
+            r = results.get(k, {})
+            return r.get("request") == requests.get(k) and (out_dir / r.get("audio_file", "")).is_file()
+
+        if args.salvage:
+            kept = [k for k in requests if made(k)]
+            if not kept:
+                raise TTSError("Nothing to keep: no voice made for this voice-over", E_NO_GOOD_VIDEOS)
+            log(f"Keeping the voices of videos {sorted(kept)}; left out: {sorted(set(requests) - set(kept))}")
+            data = json.loads(tts_file.read_text(encoding="utf-8"))
+            data["videos"] = [results[k] for k in sorted(kept)]
+            tmp = tts_file.with_name(tts_file.name + ".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(tts_file)
+            print(f"json:{tts_file}")
+            return 0
+        if args.resume and not args.video:  # a new plan may have fewer videos
+            results = {k: r for k, r in results.items() if k in requests}
+        state = load_state(state_file).get("videos", {}) if args.resume else {}
+        if not isinstance(state, dict):
+            state = {}
+        state = {k: v for k, v in state.items() if isinstance(v, dict) and v.get("request") == requests.get(int(k))}
+        if args.resume:
+            done = [k for k, r in requests.items()
+                    if results.get(k, {}).get("request") == r and (out_dir / results[k].get("audio_file", "")).is_file()]
+            if done:
+                log(f"Videos {done}: voice already made in the previous run, kept")
+            videos = [v for v in videos if v["video_index"] not in done]
 
         # Voices are fixed per video before any request, so a fallback to another model
         # keeps the voice the video was given (the voice names exist in both models).
+        # A video retried with --continue keeps the voice it had.
         to_make = [v["video_index"] for v in videos]
         kept = {k: r.get("voice") for k, r in results.items() if k not in to_make and r.get("voice")}
-        voices = assign_voices(to_make, voice_pool, kept)
-        log("Voices: " + ", ".join(f"video {k} = {v}" for k, v in voices.items()))
+        again = {k: state[str(k)]["voice"] for k in to_make if state.get(str(k), {}).get("voice") in voice_pool}
+        voices = {**assign_voices([k for k in to_make if k not in again], voice_pool, {**kept, **again}), **again}
+        log("Voices: " + ", ".join(f"video {k} = {voices[k]}" for k in to_make))
 
         failed, skipped = [], []
         for position, video in enumerate(videos):
             index = video["video_index"]
+            previous = state.get(str(index), {})
             try:
-                results[index] = render_video(video, out_dir, voices[index], args.accent, api_key, pool,
-                                              args.lead, args.max_speedup)
+                results[index] = {**render_video(video, out_dir, voices[index], args.accent, api_key, pool,
+                                                 args.lead, args.max_speedup, bool(previous.get("faster"))),
+                                  "request": requests[index]}
+                state.pop(str(index), None)
             except TTSError as exc:
                 log_error(exc)  # one "[gemini_tts] E_...: ..." line per failed video
                 failed.append(index)
                 results.pop(index, None)
+                # for the next run (--continue): same voice; too long -> read faster at once
+                state[str(index)] = {"request": requests[index], "voice": voices[index],
+                                     "faster": bool(previous.get("faster")) or exc.code == E_TOO_LONG}
                 if exc.code == E_QUOTA_DAILY:
                     # Every model is exhausted: further requests would fail too.
                     skipped = [v["video_index"] for v in videos[position + 1:]]
@@ -627,7 +688,9 @@ def main() -> int:
             "videos": [results[k] for k in sorted(results)],
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(tts_file)
+        save_state(state_file, {"videos": state}) if state else state_file.unlink(missing_ok=True)
         if failed:
+            report_salvage(sum(1 for k in requests if made(k)), len(requests))
             log(f"Failed videos: {failed}; not attempted: {skipped}; done: {sorted(results)} "
                 f"(in {tts_file.name}). Re-run with --video {' '.join(map(str, failed + skipped))}")
             print("fail")

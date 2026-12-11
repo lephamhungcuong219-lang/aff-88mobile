@@ -1,0 +1,160 @@
+{
+  "info": {
+    "name": "Acme payments — staging (MoMo sandbox, SePay test mode)",
+    "description": "Kiểm tra môi trường giao dịch staging cho Acme. Không có tiền thật. Xem docs/PAYMENT_STAGING.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "MoMo sandbox",
+      "item": [
+        {
+          "name": "Create top-up order (captureWallet)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const e = pm.environment;",
+                  "const id = 'ACMESTG' + Date.now();",
+                  "e.set('momoOrderId', id);",
+                  "e.set('momoRequestId', id);",
+                  "const raw = 'accessKey=' + e.get('momoAccessKey') + '&amount=' + e.get('topupAmount') + '&extraData=' + '&ipnUrl=' + e.get('momoIpnUrl') + '&orderId=' + id + '&orderInfo=' + e.get('momoOrderInfo') + '&partnerCode=' + e.get('momoPartnerCode') + '&redirectUrl=' + e.get('momoRedirectUrl') + '&requestId=' + id + '&requestType=captureWallet';",
+                  "e.set('momoSignature', CryptoJS.HmacSHA256(raw, e.get('momoSecretKey')).toString(CryptoJS.enc.Hex));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const r = pm.response.json();",
+                  "pm.test('MoMo trả resultCode 0', () => pm.expect(r.resultCode).to.eql(0));",
+                  "pm.test('Có payUrl để mở trang thanh toán', () => pm.expect(r.payUrl).to.be.a('string'));",
+                  "pm.test('Có qrCodeUrl để vẽ mã QR', () => pm.expect(r.qrCodeUrl).to.be.a('string'));",
+                  "if (r.payUrl) pm.environment.set('momoPayUrl', r.payUrl);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{momoBaseUrl}}/v2/gateway/api/create",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"partnerCode\": \"{{momoPartnerCode}}\",\n  \"partnerName\": \"Acme staging\",\n  \"storeId\": \"AcmeStaging\",\n  \"requestId\": \"{{momoRequestId}}\",\n  \"amount\": {{topupAmount}},\n  \"orderId\": \"{{momoOrderId}}\",\n  \"orderInfo\": \"{{momoOrderInfo}}\",\n  \"redirectUrl\": \"{{momoRedirectUrl}}\",\n  \"ipnUrl\": \"{{momoIpnUrl}}\",\n  \"lang\": \"vi\",\n  \"extraData\": \"\",\n  \"requestType\": \"captureWallet\",\n  \"signature\": \"{{momoSignature}}\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Query order status",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const e = pm.environment;",
+                  "const raw = 'accessKey=' + e.get('momoAccessKey') + '&orderId=' + e.get('momoOrderId') + '&partnerCode=' + e.get('momoPartnerCode') + '&requestId=' + e.get('momoRequestId');",
+                  "e.set('momoQuerySignature', CryptoJS.HmacSHA256(raw, e.get('momoSecretKey')).toString(CryptoJS.enc.Hex));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const r = pm.response.json();",
+                  "pm.test('MoMo trả về trạng thái đơn', () => pm.expect(r.resultCode).to.be.a('number'));",
+                  "pm.test('Đơn chưa thanh toán thì đang chờ (1000)', () => pm.expect(r.resultCode).to.eql(1000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{momoBaseUrl}}/v2/gateway/api/query",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"partnerCode\": \"{{momoPartnerCode}}\",\n  \"requestId\": \"{{momoRequestId}}\",\n  \"orderId\": \"{{momoOrderId}}\",\n  \"lang\": \"vi\",\n  \"signature\": \"{{momoQuerySignature}}\"\n}"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "VietQR (SePay test mode)",
+      "item": [
+        {
+          "name": "VietQR image for a top-up",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Trả về ảnh QR', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.match(/image/);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "https://vietqr.app/img?acc={{vietqrAccount}}&bank={{vietqrBank}}&amount={{topupAmount}}&des={{vietqrTransferContent}}&template=compact",
+              "protocol": "https",
+              "host": ["vietqr", "app"],
+              "path": ["img"],
+              "query": [
+                { "key": "acc", "value": "{{vietqrAccount}}" },
+                { "key": "bank", "value": "{{vietqrBank}}" },
+                { "key": "amount", "value": "{{topupAmount}}" },
+                { "key": "des", "value": "{{vietqrTransferContent}}" },
+                { "key": "template", "value": "compact" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "SePay sandbox — list test bank accounts",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (!pm.environment.get('sepaySandboxToken')) {",
+                  "  console.log('Chưa có sepaySandboxToken: bỏ qua. Tạo token ở my.sepay.vn → Test mode → API Access.');",
+                  "  pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('SePay sandbox nhận token', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{sepaySandboxToken}}" }],
+            "url": "{{sepaySandboxApi}}/v2/bank-accounts"
+          }
+        }
+      ]
+    }
+  ]
+}

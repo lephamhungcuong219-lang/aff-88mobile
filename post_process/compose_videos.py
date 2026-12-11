@@ -50,6 +50,7 @@ Exit code: 0 for success, 1 for failure.
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -60,10 +61,18 @@ import numpy as np
 
 try:  # python -m post_process.compose_videos
     from post_process import final_report
+    from post_process.fonts import CANDIDATES as FONT_CANDIDATES, filter_path, subtitle_font
+    from post_process.errors import (E_AMBIGUOUS_FILE, E_BAD_FILE, E_FFMPEG, E_FONT, E_MISSING_FILE, E_OUTPUT_CHECK,
+                                     E_SUBTITLE_TOO_LONG, ScriptError, fail)
+    from post_process.progress import progress
 except ImportError:  # python post_process/compose_videos.py
     import final_report
+    from fonts import CANDIDATES as FONT_CANDIDATES, filter_path, subtitle_font
+    from errors import (E_AMBIGUOUS_FILE, E_BAD_FILE, E_FFMPEG, E_FONT, E_MISSING_FILE, E_OUTPUT_CHECK,
+                        E_SUBTITLE_TOO_LONG, ScriptError, fail)
+    from progress import progress
 
-FONT_FILE = Path("/usr/share/fonts/noto/NotoSans-Bold.ttf")
+FONT_FILE = subtitle_font()  # Noto Sans Bold in the container; see fonts.py (COMPOSE_FONT_FILE)
 
 # Sizes relative to the video height / width
 FONT_SIZE = 0.026         # x height: subtitle font size
@@ -89,10 +98,15 @@ SHADOW = 0.06             # x font size: text shadow offset
 TARGET_HEIGHT = 3840      # default --height: 4K for vertical (9:16) videos
 
 ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+# x264 threads. Left to ffmpeg it takes ~1.5 per CPU core, and at 4K every thread holds its own
+# frames: on a 12-thread CPU a 4K compose peaked at ~2.4 GB RAM, with 6 threads at ~1.5 GB
+# (~25% slower). More cores -> more RAM, so an unbounded default gets the container OOM-killed.
+# COMPOSE_FFMPEG_THREADS overrides it (0 = ffmpeg's own choice).
+DEFAULT_THREADS = 6
 
 
-class ComposeError(Exception):
-    """A failure with a human-readable reason."""
+class ComposeError(ScriptError):
+    """A failure with an error code (errors.py) and a reason for the log."""
 
 
 def log(message: str) -> None:
@@ -103,11 +117,18 @@ def run(command: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(command, capture_output=True, check=False)
 
 
+def encode_threads() -> list[str]:
+    value = os.environ.get("COMPOSE_FFMPEG_THREADS", "").strip()
+    threads = int(value) if value.isdigit() else DEFAULT_THREADS
+    return ["-threads", str(threads)] if threads > 0 else []
+
+
 def probe(path: Path) -> dict:
     result = run(["ffprobe", "-v", "error", "-select_streams", "v:0",
                   "-show_entries", "stream=width,height:format=duration", "-of", "json", str(path)])
     if result.returncode != 0:
-        raise ComposeError(f"ffprobe failed for {path}: {result.stderr.decode(errors='replace').strip()}")
+        raise ComposeError(f"ffprobe failed for {path}: {result.stderr.decode(errors='replace').strip()}", E_FFMPEG,
+                           file=path.name)
     data = json.loads(result.stdout or b"{}")
     stream = (data.get("streams") or [{}])[0]
     return {"width": int(stream["width"]), "height": int(stream["height"]),
@@ -115,8 +136,8 @@ def probe(path: Path) -> dict:
 
 
 def ffmpeg_path(path: Path) -> str:
-    """Escape a path for use inside an ffmpeg filter argument."""
-    return str(path).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+    """A path as an ffmpeg filter option value (also Windows paths with a drive letter)."""
+    return filter_path(path)
 
 
 def measure_text(text_file: Path, font_size: int) -> tuple[int, int, int]:
@@ -127,7 +148,7 @@ def measure_text(text_file: Path, font_size: int) -> tuple[int, int, int]:
                          f"fontsize={font_size}:fontcolor=white:x=10:y={font_size // 2}:y_align=font",
                   "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"])
     if result.returncode != 0:
-        raise ComposeError(f"Could not measure text: {result.stderr.decode(errors='replace').strip()}")
+        raise ComposeError(f"Could not measure text: {result.stderr.decode(errors='replace').strip()}", E_FFMPEG)
     image = np.frombuffer(result.stdout[: canvas_w * canvas_h], np.uint8).reshape(canvas_h, canvas_w)
     cols = np.nonzero(image.max(axis=0) > 40)[0]
     rows = np.nonzero(image.max(axis=1) > 40)[0]
@@ -268,7 +289,8 @@ def compose(video: dict, source: Path, target: Path, voice: Path, plan_video: di
             font = int(font * max_text / max(widths))
             if font < MIN_FONT_SIZE * height:
                 longest = segments[widths.index(max(widths))]["text"]
-                raise ComposeError(f"Video {index}: line too long for one subtitle line: {longest!r}")
+                raise ComposeError(f"Video {index}: line too long for one subtitle line: {longest!r}", E_SUBTITLE_TOO_LONG,
+                                   video=index)
             widths = [measure_text(p, font)[0] for p in files]
         reference = work / "ref.txt"
         reference.write_text("ẮẾỸÁgjpqy", encoding="utf-8")
@@ -362,36 +384,54 @@ def compose(video: dict, source: Path, target: Path, voice: Path, plan_video: di
     tmp = target.with_name(target.stem + ".composing.mp4")
     command = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *inputs,
                "-filter_complex", ";".join(filters), "-map", "[v]", "-map", "[a]",
-               *ENCODE, "-c:a", "aac", "-b:a", "192k", "-t", f"{duration:.3f}",
+               *ENCODE, *encode_threads(), "-c:a", "aac", "-b:a", "192k", "-t", f"{duration:.3f}",
                "-movflags", "+faststart", str(tmp)]
     result = run(command)
     if result.returncode != 0:
         tmp.unlink(missing_ok=True)
-        raise ComposeError(f"ffmpeg failed for {target.name}: {result.stderr.decode(errors='replace').strip()[-3000:]}")
+        reason = result.stderr.decode(errors='replace').strip()[-3000:]
+        if result.returncode in (-9, 137):  # SIGKILL: in the container this is the out-of-memory killer
+            reason = (f"killed (exit code {result.returncode}), most likely out of memory; give Docker more RAM "
+                      f"or lower COMPOSE_FFMPEG_THREADS (now {os.environ.get('COMPOSE_FFMPEG_THREADS') or DEFAULT_THREADS}). "
+                      + reason).strip()
+        else:
+            reason = f"exit code {result.returncode}: {reason}"
+        raise ComposeError(f"ffmpeg failed for {target.name}: {reason}", E_FFMPEG, file=target.name)
     tmp.replace(target)
     out = probe(target)
     if abs(out["duration"] - duration) > 0.3:
-        raise ComposeError(f"{target.name} lasts {out['duration']:.2f}s, source {duration:.2f}s")
+        raise ComposeError(f"{target.name} lasts {out['duration']:.2f}s, source {duration:.2f}s", E_OUTPUT_CHECK,
+                           file=target.name)
     return {"video_index": index, "file": target.name, "duration": round(out["duration"], 3), "layout": layout}
 
 
-def find_video(videos_dir: Path, index: int) -> Path:
+def find_video(videos_dir: Path, index: int, prefix: str) -> Path:
+    """`<prefix>video_<N>.mp4` from render_videos.py. With a prefix (the source video id) the name is exact,
+    so videos of other sources in the same folder are never picked up."""
+    if prefix:
+        path = videos_dir / f"{prefix}video_{index}.mp4"
+        if not path.is_file():
+            raise ComposeError(f"Video not found: {path}", E_MISSING_FILE, file=path.name)
+        return path
     matches = sorted(p for p in videos_dir.glob(f"*video_{index}.mp4") if p.is_file())
-    if len(matches) != 1:
-        found = ", ".join(p.name for p in matches) or "none"
-        raise ComposeError(f"Expected one video for index {index} in {videos_dir} (*video_{index}.mp4), found: {found}")
+    if not matches:
+        raise ComposeError(f"No *video_{index}.mp4 in {videos_dir}", E_MISSING_FILE, file=f"video_{index}.mp4")
+    if len(matches) > 1:
+        raise ComposeError(f"Expected one video for index {index} in {videos_dir} (*video_{index}.mp4), found: "
+                           f"{', '.join(p.name for p in matches)}; pass --prefix", E_AMBIGUOUS_FILE,
+                           file=f"video_{index}.mp4", count=len(matches))
     return matches[0]
 
 
 def load_json(path: Path | None, required: bool, label: str) -> dict | None:
     if path is None or not path.is_file():
         if required:
-            raise ComposeError(f"{label} not found: {path}")
+            raise ComposeError(f"{label} not found: {path}", E_MISSING_FILE, file=label)
         return None
     try:
         return json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ComposeError(f"Could not read {label} {path}: {exc}") from exc
+        raise ComposeError(f"Could not read {label} {path}: {exc}", E_BAD_FILE, file=label) from exc
 
 
 def main() -> int:
@@ -407,6 +447,8 @@ def main() -> int:
     parser.add_argument("--tint", choices=sorted(TINTS), default="dark", help="Glass tint (default dark: white text reads best)")
     parser.add_argument("--no-subtitles", action="store_true", help="Only replace the audio")
     parser.add_argument("--video", type=int, nargs="+", help="Only these video indexes")
+    parser.add_argument("--prefix", default="", help="File name prefix of the videos (render_videos.py --prefix, "
+                                                     "e.g. '<awemeId>_'); empty: any *video_<N>.mp4, must be unique")
     parser.add_argument("--height", type=int, default=TARGET_HEIGHT,
                         help=f"Upscale smaller videos to this height in px (default {TARGET_HEIGHT} = 4K); 0 keeps the size")
     args = parser.parse_args()
@@ -415,16 +457,19 @@ def main() -> int:
     videos_dir = args.videos_dir.expanduser().resolve()
     out_dir = args.output_dir.expanduser().resolve()
     try:
-        if not FONT_FILE.is_file():
-            raise ComposeError(f"Font not found: {FONT_FILE}")
+        if FONT_FILE is None and not args.no_subtitles:
+            raise ComposeError("Subtitle font not found: set COMPOSE_FONT_FILE to a .ttf file "
+                               f"(looked for: {', '.join(FONT_CANDIDATES)})", E_FONT)
+        if FONT_FILE is not None:
+            log(f"Font: {FONT_FILE}")
         if out_dir == videos_dir:
             raise ComposeError("output_dir must differ from videos_dir (the source videos are kept)")
         if not videos_dir.is_dir():
-            raise ComposeError(f"Videos directory not found: {videos_dir}")
+            raise ComposeError(f"Videos directory not found: {videos_dir}", E_MISSING_FILE, file=videos_dir.name)
         if args.music:
             args.music = args.music.expanduser().resolve()
             if not args.music.is_file():
-                raise ComposeError(f"Music file not found: {args.music}")
+                raise ComposeError(f"Music file not found: {args.music}", E_MISSING_FILE, file=args.music.name)
         if args.height and args.height < 16:
             raise ComposeError(f"--height must be 0 or at least 16 px: {args.height}")
         for name in ("music_volume", "original_volume"):
@@ -438,7 +483,8 @@ def main() -> int:
                              else tts_file.parent / "clean" / "captions.json", False, "captions.json")
         if detect_mode(captions) and plan is None:
             raise ComposeError("captions.json says the videos still show the Chinese captions (mode detect), "
-                               "but reorder.json was not found: cannot tell where to cover them")
+                               "but reorder.json was not found: cannot tell where to cover them", E_MISSING_FILE,
+                               file="reorder.json")
         if plan is None or captions is None:
             log("WARNING: reorder.json or captions.json not found: the panel is sized for the subtitles only; "
                 "Chinese captions still in the videos would show")
@@ -449,33 +495,29 @@ def main() -> int:
         if args.video:
             videos = [v for v in videos if v.get("video_index") in args.video]
         if not videos:
-            raise ComposeError(f"No videos to compose in {tts_file}")
+            raise ComposeError(f"No videos to compose in {tts_file}", E_BAD_FILE, file=tts_file.name)
 
         out_dir.mkdir(parents=True, exist_ok=True)
         # A report of a previous run must not describe videos that are being replaced.
         (out_dir / final_report.FILE_NAME).unlink(missing_ok=True)
         with tempfile.TemporaryDirectory() as tmp:
-            for video in videos:
+            for number, video in enumerate(videos, 1):
+                progress(number - 1, len(videos), f"compose.video {number} {len(videos)}")
                 index = video["video_index"]
-                source = find_video(videos_dir, index)
+                source = find_video(videos_dir, index, args.prefix)
                 voice = audio_dir / video["audio_file"]
                 if not voice.is_file():
-                    raise ComposeError(f"Voice file not found: {voice}")
+                    raise ComposeError(f"Voice file not found: {voice}", E_MISSING_FILE, file=voice.name)
                 log(f"Composing {source.name} ({len(video.get('segments') or [])} subtitle lines)")
                 result = compose(video, source, out_dir / source.name, voice, plan_videos.get(index),
                                  captions, args, Path(tmp))
                 log(f"{result['file']}: {result['duration']:.2f}s, layout {result['layout']}")
-    except ComposeError as exc:
-        log(str(exc))
-        print("fail")
-        return 1
-    except Exception as exc:  # noqa: BLE001 - always answer dir/fail
-        log(f"Unexpected error: {exc!r}")
-        print("fail")
-        return 1
+    except Exception as exc:  # noqa: BLE001 - always answer dir/fail; not a ComposeError -> E_UNEXPECTED
+        return fail("compose_videos", exc)
 
+    progress(len(videos), len(videos), "compose.report")
     try:
-        log(f"Report: {final_report.write_report(tts_file, out_dir)}")
+        log(f"Report: {final_report.write_report(tts_file, out_dir, args.prefix)}")
     except Exception as exc:  # noqa: BLE001 - the videos are done: never fail because of the report
         log(f"WARNING: could not write {final_report.FILE_NAME}: {exc!r}")
 

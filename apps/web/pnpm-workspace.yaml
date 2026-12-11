@@ -1,0 +1,4 @@
+# Workspace riêng của app (tách khỏi workspace n8n ở thư mục gốc).
+allowBuilds:
+  sharp: false
+  unrs-resolver: false

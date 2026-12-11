@@ -24,11 +24,20 @@ import subprocess
 import sys
 from pathlib import Path
 
-FONT_FILE = Path("/usr/share/fonts/noto/NotoSans-Bold.ttf")
+try:  # python -m post_process.compress_clips
+    from post_process.errors import E_FFMPEG, E_INPUT, E_MISSING_FILE, ScriptError, fail
+    from post_process.fonts import filter_path, subtitle_font
+except ImportError:  # python post_process/compress_clips.py
+    from errors import E_FFMPEG, E_INPUT, E_MISSING_FILE, ScriptError, fail
+    from fonts import filter_path, subtitle_font
+
+FONT_FILE = subtitle_font()  # None: ffmpeg's default font
 
 
-class CompressError(Exception):
-    """A failure with a human-readable reason."""
+class CompressError(ScriptError):
+    """A failure with an error code (errors.py) and a reason for the log."""
+
+    default_code = E_INPUT
 
 
 def log(message: str) -> None:
@@ -42,7 +51,7 @@ def build_filter(scene: int, short_side: int, fps: int, label: bool) -> str:
     )
     filters = [scale, f"fps='min(source_fps,{fps})'"]
     if label:
-        font = f"fontfile='{FONT_FILE}':" if FONT_FILE.is_file() else ""
+        font = f"fontfile={filter_path(FONT_FILE)}:" if FONT_FILE else ""
         filters.append(
             f"drawtext={font}text='SCENE {scene}':x=16:y=16:fontsize=h/18:"
             "fontcolor=white:box=1:boxcolor=black@0.6:boxborderw=8"
@@ -64,7 +73,7 @@ def compress(source: Path, target: Path, scene: int, short_side: int, fps: int, 
     result = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False)
     if result.returncode != 0:
         tmp.unlink(missing_ok=True)
-        raise CompressError(f"ffmpeg failed for {source}:\n{result.stderr.strip()}")
+        raise CompressError(f"ffmpeg failed for {source}:\n{result.stderr.strip()}", E_FFMPEG, file=source.name)
     tmp.replace(target)
 
 
@@ -81,7 +90,7 @@ def main() -> int:
     out_dir = args.output_dir.expanduser().resolve()
     try:
         if not clips_dir.is_dir():
-            raise CompressError(f"Clips directory not found: {clips_dir}")
+            raise CompressError(f"Clips directory not found: {clips_dir}", E_MISSING_FILE, file=clips_dir.name)
         if out_dir == clips_dir:
             raise CompressError("output_dir must differ from clips_dir (originals must be kept)")
 
@@ -90,7 +99,7 @@ def main() -> int:
             key=lambda p: int(p.stem),
         )
         if not clips:
-            raise CompressError(f"No <N>.mp4 clips in {clips_dir}")
+            raise CompressError(f"No <N>.mp4 clips in {clips_dir}", E_MISSING_FILE, file=clips_dir.name)
 
         out_dir.mkdir(parents=True, exist_ok=True)
         before = after = 0
@@ -101,14 +110,8 @@ def main() -> int:
             before += clip.stat().st_size
             after += target.stat().st_size
         log(f"{len(clips)} clips: {before / 1e6:.1f} MB -> {after / 1e6:.1f} MB")
-    except CompressError as exc:
-        log(str(exc))
-        print("fail")
-        return 1
-    except Exception as exc:  # noqa: BLE001 - always answer dir/fail
-        log(f"Unexpected error: {exc!r}")
-        print("fail")
-        return 1
+    except Exception as exc:  # noqa: BLE001 - always answer dir/fail; not a CompressError -> E_UNEXPECTED
+        return fail("compress_clips", exc)
 
     print(f"dir:{out_dir}")
     return 0
