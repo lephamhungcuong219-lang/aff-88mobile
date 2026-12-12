@@ -421,7 +421,7 @@ export function ProcessSettingsPanel(props: PanelProps) {
                 <div className="group">
                   <p className="group__title">{p.reuse}</p>
                   <div className="grid3">
-                    {numberField("REORDER_MAX_SCENE_USES", p.sceneUses, { suffix: p.videosUnit })}
+                    {numberField("REORDER_MAX_SCENE_USES", p.sceneUses, { suffix: p.videosUnit, help: p.sceneUsesAll })}
                     {numberField("REORDER_MAX_SHARED_PERCENT", p.sharedPercent, { suffix: "%", help: p.noLimit100 })}
                     {numberField("REORDER_MAX_SHARED_RUN_S", p.sharedRun, { suffix: p.seconds, help: p.noLimit0 })}
                   </div>

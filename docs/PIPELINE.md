@@ -155,10 +155,10 @@ Lấy **hợp** của hai bên, không chọn bên nhiều cảnh hơn (bộ dò
 Các khung đang chuyển mờ bị bỏ, không thuộc cảnh nào, nên cảnh không còn bóng của cảnh khác; giữa hai cảnh liền nhau có thể có
 khoảng trống. OpenCV không tạo cảnh ngắn hơn 0,5 giây; mẩu thừa dưới 0,5 giây cạnh đoạn chuyển mờ bị bỏ.
 
-**Cảnh quay liền quá dài:** cảnh vẫn dài hơn `SCENE_MAX_S` (mặc định **2.9** giây; 0 = không chia) được chia **đều** thành ít phần nhất,
-mỗi phần không quá `SCENE_PART_S` (mặc định **1.45**); được bỏ tối đa `SCENE_TRIM_S` (mặc định **0.3**) giây cuối cảnh nếu nhờ vậy bớt
-được một phần: 3,1s → 2 × 1,45 (bỏ 0,2s); 5,5s → 4 × 1,375; 10s → 7 × 1,43. Các phần là những cảnh riêng, đánh số liền nhau. Hai phần
-cạnh nhau không quá 2 × `SCENE_PART_S` = 2,9s nên Gemini được ghép liền hay tách ra; ba phần liền nhau quá
+**Cảnh quay liền quá dài:** cảnh vẫn dài hơn `SCENE_MAX_S` (mặc định **3** giây; 0 = không chia) được chia **đều** thành ít phần nhất,
+mỗi phần không quá `SCENE_PART_S` (mặc định **1.5**); được bỏ tối đa `SCENE_TRIM_S` (mặc định **0.3**) giây cuối cảnh nếu nhờ vậy bớt
+được một phần: 3,1s → 2 × 1,5 (bỏ 0,1s); 5,5s → 4 × 1,375; 10s → 7 × 1,43. Các phần là những cảnh riêng, đánh số liền nhau. Hai phần
+cạnh nhau không quá 2 × `SCENE_PART_S` = 3s nên Gemini được ghép liền hay tách ra; ba phần liền nhau quá
 `REORDER_SOURCE_RUN_MAX_S` thì bị từ chối ở bước 5.
 
 | | |
@@ -304,14 +304,14 @@ quy tắc dùng lại cảnh bên dưới (chỉ cấm hai video giống hệt n
 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
-| `REORDER_MAX_SCENE_USES` | 2 | một cảnh dùng trong tối đa bao nhiêu video (luôn bắt buộc) |
-| `REORDER_MAX_SHARED_PERCENT` | 50 | độ đa dạng: hai video dùng chung tối đa bao nhiêu % số cảnh của video ngắn hơn; 100 = không giới hạn |
+| `REORDER_MAX_SCENE_USES` | 0 | một cảnh dùng trong tối đa bao nhiêu video (luôn bắt buộc); 0 = mọi video đầu ra |
+| `REORDER_MAX_SHARED_PERCENT` | 100 | độ đa dạng: hai video dùng chung tối đa bao nhiêu % số cảnh của video ngắn hơn; 100 = không giới hạn |
 | `REORDER_MAX_SHARED_RUN_S` | 3 | mỗi đoạn trùng giữa hai video dài tối đa bao nhiêu giây, **luôn áp dụng** dù dùng chung nhiều hay ít; 0 = không giới hạn |
-| `REORDER_USE_ALL_SCENES` | 0 | 1 = mọi cảnh phải được dùng; 0 = chọn cảnh hay và hợp góc |
+| `REORDER_USE_ALL_SCENES` | 1 | 1 = mọi cảnh phải được dùng; 0 = chọn cảnh hay và hợp góc |
 | `REORDER_MAX_SWITCH_PERCENT` | 45 | mạch lạc: số chỗ nối đổi chủ đề trong một video, tối đa bao nhiêu %; 100 = không giới hạn |
 | `REORDER_KEEP_TOPICS_TOGETHER` | 1 | đã rời một chủ đề thì không quay lại, trừ cụm mở đầu/kết dài không quá 2 cảnh; 0 = tắt |
 | `REORDER_SOURCE_RUN_TARGET_S` | 2.7 | trùng với **video gốc**: Gemini được yêu cầu giữ mỗi đoạn cảnh số liền nhau (1, 2, 3…) đặt cạnh nhau dưới mức này |
-| `REORDER_SOURCE_RUN_MAX_S` | 2.9 | mức tối đa chấp nhận của đoạn đó (từ 2 cảnh trở lên), quá thì Gemini phải sửa; áp dụng cả khi `TARGET_VIDEO_S=0`; 0 = không giới hạn |
+| `REORDER_SOURCE_RUN_MAX_S` | 3 | mức tối đa chấp nhận của đoạn đó (từ 2 cảnh trở lên), quá thì Gemini phải sửa; áp dụng cả khi `TARGET_VIDEO_S=0`; 0 = không giới hạn |
 
 Đoạn trùng = các cảnh liên tiếp giống nhau, cùng thứ tự, ở cả hai video (một cảnh đứng riêng cũng là một đoạn).
 Hai giới hạn độc lập: giây chống hai video có đoạn giống nhau dễ nhận ra; % chống hai video dùng cùng một danh sách cảnh

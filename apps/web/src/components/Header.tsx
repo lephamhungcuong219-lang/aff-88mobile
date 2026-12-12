@@ -4,9 +4,11 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useLocale, useT } from "@/i18n/client";
+import { LOCALE_COOKIE, LOCALES, type Locale } from "@/i18n/locale";
 import { balance, useAccount, type AccountState } from "@/lib/account";
 import { dayMonth } from "@/lib/format";
 import { money } from "@/lib/pricing";
+import { LocaleFlag } from "./Flags";
 import { ChevronDownIcon, WalletIcon } from "./icons";
 
 export function Header() {
@@ -160,6 +162,7 @@ function CreditPill({ account }: { account: AccountState }) {
 
 function AccountMenu({ initial }: { initial: string }) {
   const t = useT();
+  const locale = useLocale();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
@@ -178,7 +181,7 @@ function AccountMenu({ initial }: { initial: string }) {
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
-    root.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    root.current?.querySelector<HTMLElement>("[role^=menuitem]")?.focus();
     return () => {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
@@ -197,10 +200,17 @@ function AccountMenu({ initial }: { initial: string }) {
     router.push(href);
   };
 
+  // Ghi cookie ngôn ngữ (proxy.ts tôn trọng cookie có sẵn) rồi render lại phía server với ngôn ngữ mới
+  const setLocale = (next: Locale) => {
+    if (next === locale) return;
+    document.cookie = `${LOCALE_COOKIE}=${next}; path=/; max-age=${60 * 60 * 24 * 365}; samesite=lax`;
+    router.refresh();
+  };
+
   const onMenuKey = (e: React.KeyboardEvent) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
-    const all = Array.from(root.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? []);
+    const all = Array.from(root.current?.querySelectorAll<HTMLElement>("[role^=menuitem]") ?? []);
     const i = all.indexOf(document.activeElement as HTMLElement);
     const next =
       e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : (i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length;
@@ -241,6 +251,26 @@ function AccountMenu({ initial }: { initial: string }) {
               {it.label}
             </button>
           ))}
+          <div className="menu__lang" role="group" aria-label={t.accountMenu.language}>
+            <span className="menu__lang-label">{t.accountMenu.language}</span>
+            <div className="lang-switch">
+              {LOCALES.map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={l === locale}
+                  lang={l}
+                  title={t.accountMenu.languageNames[l]}
+                  className={`lang-switch__opt${l === locale ? " is-active" : ""}`}
+                  onClick={() => setLocale(l)}
+                >
+                  <LocaleFlag locale={l} className="lang-switch__flag" />
+                  {l.toUpperCase()}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="menu__group">
             <button type="button" role="menuitem" className="menu__item" onClick={() => go("/signout")}>
               {t.accountMenu.signOut}

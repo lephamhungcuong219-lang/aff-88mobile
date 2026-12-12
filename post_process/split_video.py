@@ -11,9 +11,9 @@ to no scene. A scene still longer than SCENE_MAX_S is one long shot: it is cut i
 parts of at most SCENE_PART_S.
 
 Environment (.env):
-    SCENE_MAX_S      optional: longest scene in seconds, default 2.9; 0 = never cut a shot
-    SCENE_PART_S     optional: longest part of a cut shot in seconds, default 1.45 (two parts
-                     next to each other last at most 2.9 s)
+    SCENE_MAX_S      optional: longest scene in seconds, default 3; 0 = never cut a shot
+    SCENE_PART_S     optional: longest part of a cut shot in seconds, default 1.5 (two parts
+                     next to each other last at most 3 s)
     SCENE_TRIM_S     optional: seconds that may be dropped from the end of a long shot when
                      that saves a part, default 0.3
 
@@ -161,8 +161,8 @@ def seconds_setting(name: str, default: float) -> float:
 
 def scene_limits() -> tuple[float, float, float]:
     """(SCENE_MAX_S, SCENE_PART_S, SCENE_TRIM_S) from the environment (.env)."""
-    max_s = seconds_setting("SCENE_MAX_S", 2.9)
-    part_s = seconds_setting("SCENE_PART_S", 1.45)
+    max_s = seconds_setting("SCENE_MAX_S", 3.0)
+    part_s = seconds_setting("SCENE_PART_S", 1.5)
     trim_s = seconds_setting("SCENE_TRIM_S", 0.3)
     if 0 < max_s < 2 * scene_cuts.MIN_SCENE_S:
         raise SplitError(f"SCENE_MAX_S must be 0 or at least {2 * scene_cuts.MIN_SCENE_S:g}: {max_s:g}", E_INPUT,

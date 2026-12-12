@@ -99,7 +99,7 @@ export const PARAMS: ParamDef[] = [
   },
   {
     key: "REORDER_USE_ALL_SCENES", kind: "bool", group: "basic", target: { env: "REORDER_USE_ALL_SCENES" },
-    label: "Dùng hết mọi cảnh", fallback: false,
+    label: "Dùng hết mọi cảnh", fallback: true,
     help: "Bật: cảnh nào cũng phải xuất hiện ít nhất một lần. Tắt: chỉ chọn cảnh hay và hợp góc nội dung.",
   },
 
@@ -135,12 +135,12 @@ export const PARAMS: ParamDef[] = [
   // ----- Chống trùng giữa các video -----
   {
     key: "REORDER_MAX_SCENE_USES", kind: "int", group: "reuse", target: { env: "REORDER_MAX_SCENE_USES" },
-    label: "Một cảnh dùng tối đa trong", unit: "video", min: 1, max: 10, fallback: 2,
-    help: "Một cảnh được xuất hiện trong tối đa bao nhiêu video. Không áp dụng khi thời lượng = 0.",
+    label: "Một cảnh dùng tối đa trong", unit: "video", min: 0, max: 10, fallback: 0,
+    help: "Một cảnh được xuất hiện trong tối đa bao nhiêu video. 0 = mọi video đầu ra. Không áp dụng khi thời lượng = 0.",
   },
   {
     key: "REORDER_MAX_SHARED_PERCENT", kind: "number", group: "reuse", target: { env: "REORDER_MAX_SHARED_PERCENT" },
-    label: "Hai video dùng chung tối đa", unit: "%", min: 0, max: 100, step: 1, fallback: 50,
+    label: "Hai video dùng chung tối đa", unit: "%", min: 0, max: 100, step: 1, fallback: 100,
     help: "Tính trên số cảnh của video ngắn hơn. 100 = không giới hạn.",
   },
   {
@@ -157,7 +157,7 @@ export const PARAMS: ParamDef[] = [
   },
   {
     key: "REORDER_SOURCE_RUN_MAX_S", kind: "number", group: "source", target: { env: "REORDER_SOURCE_RUN_MAX_S" },
-    label: "Đoạn giống video gốc: tối đa", unit: "giây", min: 0, max: 60, step: 0.1, fallback: 2.9,
+    label: "Đoạn giống video gốc: tối đa", unit: "giây", min: 0, max: 60, step: 0.1, fallback: 3,
     help: "Quá mức này thì kế hoạch bị trả lại cho Gemini sửa. 0 = không giới hạn.",
   },
   {
@@ -181,12 +181,12 @@ export const PARAMS: ParamDef[] = [
   // ----- Cắt cảnh -----
   {
     key: "SCENE_MAX_S", kind: "number", group: "scenes", target: { env: "SCENE_MAX_S" },
-    label: "Cảnh dài hơn thì chia", unit: "giây", min: 0, max: 60, step: 0.05, fallback: 2.9,
+    label: "Cảnh dài hơn thì chia", unit: "giây", min: 0, max: 60, step: 0.05, fallback: 3,
     help: "Một cảnh quay liền dài hơn mức này được chia đều thành nhiều phần. 0 = không chia.",
   },
   {
     key: "SCENE_PART_S", kind: "number", group: "scenes", target: { env: "SCENE_PART_S" },
-    label: "Mỗi phần dài tối đa", unit: "giây", min: 0.5, max: 30, step: 0.05, fallback: 1.45,
+    label: "Mỗi phần dài tối đa", unit: "giây", min: 0.5, max: 30, step: 0.05, fallback: 1.5,
     help: "Nên giữ 2 × số này ≤ mức tối đa của đoạn giống video gốc để Gemini còn ghép liền hai phần.",
   },
   {

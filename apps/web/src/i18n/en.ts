@@ -69,6 +69,8 @@ const en = {
     settings: "Settings",
     help: "Help & support",
     signOut: "Sign out",
+    language: "Language",
+    languageNames: { en: "English", vi: "Tiếng Việt" },
   },
   footer: { docs: "Docs", about: "About", contact: "Contact", copyright: "© 2025 Acme, Inc." },
   home: {
@@ -131,6 +133,7 @@ const en = {
     reuse: "Overlap prevention between generated videos",
     sceneUses: "Maximum videos per scene",
     videosUnit: "videos",
+    sceneUsesAll: "0 = Every output video.",
     sharedPercent: "Maximum overlap between two videos",
     noLimit100: "100 = No limit.",
     sharedRun: "Maximum continuous overlapping segment",

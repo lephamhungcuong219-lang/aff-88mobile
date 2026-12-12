@@ -53,6 +53,8 @@ const vi: Dict = {
     settings: "Cài đặt",
     help: "Trợ giúp & hỗ trợ",
     signOut: "Đăng xuất",
+    language: "Ngôn ngữ",
+    languageNames: { en: "English", vi: "Tiếng Việt" },
   },
   footer: { docs: "Tài liệu", about: "Giới thiệu", contact: "Liên hệ", copyright: "© 2025 Acme, Inc." },
   home: {
@@ -115,6 +117,7 @@ const vi: Dict = {
     reuse: "Chống trùng giữa các video",
     sceneUses: "Một cảnh dùng tối đa trong",
     videosUnit: "video",
+    sceneUsesAll: "0 = Mọi video đầu ra.",
     sharedPercent: "Hai video dùng chung tối đa",
     noLimit100: "100 = Không giới hạn.",
     sharedRun: "Đoạn trùng liên tục dài tối đa",

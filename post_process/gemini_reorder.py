@@ -46,7 +46,7 @@ Environment:
     REORDER_TARGET_VIDEOS  optional: make at most this many videos (see video_policy);
                      0 or empty = Gemini decides
     REORDER_MIN_VIDEOS     optional: ... and at least this many; 0 or empty = exactly the target
-    REORDER_USE_ALL_SCENES optional: 1 = every scene must be used, 0 (default) = the best ones
+    REORDER_USE_ALL_SCENES optional: 1 (default) = every scene must be used, 0 = the best ones
     REORDER_MAX_SWITCH_PERCENT   optional: MAX_SWITCH_RATIO in percent, default 45; 100 = no limit
     REORDER_KEEP_TOPICS_TOGETHER optional: 1 (default) = a topic never comes back, 0 = rule off
     REORDER_MAX_ATTEMPTS         optional: ANSWER_ATTEMPTS, Gemini calls for a valid plan, default 4
@@ -57,12 +57,12 @@ Environment:
     TARGET_VIDEO_MIN_S, TARGET_VIDEO_MAX_S  optional: shortest / longest video in seconds
                      (see video_length); empty = target - 5 / target + 5. Not used with
                      TARGET_VIDEO_S=0
-    REORDER_MAX_SCENE_USES      optional: MAX_SCENE_USES, default 2
-    REORDER_MAX_SHARED_PERCENT  optional: MAX_SHARED_RATIO in percent, default 50
+    REORDER_MAX_SCENE_USES      optional: MAX_SCENE_USES, default 0 = every output video
+    REORDER_MAX_SHARED_PERCENT  optional: MAX_SHARED_RATIO in percent, default 100
     REORDER_MAX_SHARED_RUN_S    optional: MAX_SHARED_RUN_S in seconds, default 3
                      (see reuse_limits; not used with TARGET_VIDEO_S=0)
     REORDER_SOURCE_RUN_TARGET_S optional: SOURCE_RUN_TARGET_S in seconds, default 2.7
-    REORDER_SOURCE_RUN_MAX_S    optional: SOURCE_RUN_MAX_S in seconds, default 2.9
+    REORDER_SOURCE_RUN_MAX_S    optional: SOURCE_RUN_MAX_S in seconds, default 3
                      (see reuse_limits; also used with TARGET_VIDEO_S=0)
     REORDER_AVOID_JUMP_CUTS     optional: 1 (default) = no jump cuts, 0 = rule off
 
@@ -139,14 +139,14 @@ MIN_VIDEO_S = TARGET_VIDEO_S - VIDEO_S_TOLERANCE    # 10 s by default
 # videos about as long as the source cannot help sharing most scenes.
 FULL_SOURCE = False
 # Reuse limits, from .env (see reuse_limits); these are the defaults.
-MAX_SCENE_USES = 2       # a scene may appear in at most this many videos
-MAX_SHARED_RATIO = 0.5   # shared scenes / scene count of the smaller video
+MAX_SCENE_USES = 0       # a scene may appear in at most this many videos; 0 = in every video
+MAX_SHARED_RATIO = 1.0   # shared scenes / scene count of the smaller video
 MAX_SHARED_RUN_S = 3.0   # longest run of consecutive scenes (same scenes, same order) two videos
                          # may share, in seconds; 0 = no limit
 # Scenes that follow each other in the source, next to each other in a video: how long
 # such a run may last. The target is asked for, the maximum is checked; 0 = no limit.
 # Coherence, from .env (see coherence_limits)
-USE_ALL_SCENES = False
+USE_ALL_SCENES = True
 MAX_SWITCH_RATIO = 0.45     # joints of a video that may change the topic; 1 = no limit
 KEEP_TOPICS_TOGETHER = True
 EDGE_BLOCK_SCENES = 2       # an opening/closing block of at most this many scenes may show any topic
@@ -154,7 +154,7 @@ MIN_TOPICS, MIN_TOPICS_SCENES = 3, 10  # with at least this many scenes: at leas
 MAX_TOPIC_SHARE = 0.6       # ... and no topic with more than this share of the scenes
 JUMP_CUTS: set[tuple[int, int]] = set()  # (a, b): scene b must not come right after scene a
 SOURCE_RUN_TARGET_S = 2.7
-SOURCE_RUN_MAX_S = 2.9
+SOURCE_RUN_MAX_S = 3.0
 
 MAX_INLINE_BYTES = 20 * 1024 * 1024  # documented safe limit for a whole inline request
 AUDIO_BITRATE = "48k"  # source sound sent to Gemini: mono, speech quality
@@ -332,7 +332,7 @@ def switch(name: str, default: bool) -> bool:
 def coherence_limits() -> None:
     """USE_ALL_SCENES, MAX_SWITCH_RATIO and KEEP_TOPICS_TOGETHER from the environment (.env)."""
     global USE_ALL_SCENES, MAX_SWITCH_RATIO, KEEP_TOPICS_TOGETHER
-    USE_ALL_SCENES = switch("REORDER_USE_ALL_SCENES", False)
+    USE_ALL_SCENES = switch("REORDER_USE_ALL_SCENES", True)
     KEEP_TOPICS_TOGETHER = switch("REORDER_KEEP_TOPICS_TOGETHER", True)
     raw = os.environ.get("REORDER_MAX_SWITCH_PERCENT", "").strip()
     try:
@@ -389,7 +389,7 @@ def video_length() -> None:
 def reuse_limits() -> None:
     """How much the videos may share, from the environment (.env). Empty = the default.
 
-    REORDER_MAX_SCENE_USES      whole number, 1 or more: videos a scene may appear in.
+    REORDER_MAX_SCENE_USES      whole number, 0 or more: videos a scene may appear in. 0 = every video.
     REORDER_MAX_SHARED_PERCENT  0-100: share of common scenes two videos may have (keeps the
                                 videos varied). 100 = no limit.
     REORDER_MAX_SHARED_RUN_S    seconds, 0 or more: longest shared run two videos may have,
@@ -410,10 +410,10 @@ def reuse_limits() -> None:
             raise ReorderError(f"{name} must be {what}: {raw!r}")
         return value
 
-    MAX_SCENE_USES = int(number("REORDER_MAX_SCENE_USES", 2, 1, 1000, "a whole number of at least 1"))
-    MAX_SHARED_RATIO = number("REORDER_MAX_SHARED_PERCENT", 50.0, 0, 100, "a number from 0 to 100") / 100
+    MAX_SCENE_USES = int(number("REORDER_MAX_SCENE_USES", 0, 0, 1000, "a whole number, 0 or more (0 = every video)"))
+    MAX_SHARED_RATIO = number("REORDER_MAX_SHARED_PERCENT", 100.0, 0, 100, "a number from 0 to 100") / 100
     MAX_SHARED_RUN_S = number("REORDER_MAX_SHARED_RUN_S", 3.0, 0, 3600, "a number of seconds from 0 to 3600")
-    SOURCE_RUN_MAX_S = number("REORDER_SOURCE_RUN_MAX_S", 2.9, 0, 3600, "a number of seconds from 0 to 3600")
+    SOURCE_RUN_MAX_S = number("REORDER_SOURCE_RUN_MAX_S", 3.0, 0, 3600, "a number of seconds from 0 to 3600")
     SOURCE_RUN_TARGET_S = number("REORDER_SOURCE_RUN_TARGET_S", 2.7, 0, 3600, "a number of seconds from 0 to 3600")
     if SOURCE_RUN_MAX_S > 0:  # the target is never above the maximum; 0 = same as the maximum
         SOURCE_RUN_TARGET_S = min(SOURCE_RUN_TARGET_S or SOURCE_RUN_MAX_S, SOURCE_RUN_MAX_S)
@@ -487,7 +487,8 @@ def video_policy(scenes: list[dict], target: int | None) -> dict:
                 "count_rule": f"- Số lượng video do bạn quyết định theo nội dung, tối thiểu {needed} video.",
                 "count_fix": ""}
     notes, count = [], target
-    footage = sum(s["duration"] * (1 if 0 < MAX_SHARED_RUN_S < s["duration"] else MAX_SCENE_USES) for s in scenes)
+    uses = MAX_SCENE_USES or count  # 0 = a scene may be in every video
+    footage = sum(s["duration"] * (1 if 0 < MAX_SHARED_RUN_S < s["duration"] else uses) for s in scenes)
     possible = max(1, int(footage // MIN_VIDEO_S))
     if count > possible:
         notes.append(f"{target} videos need more footage than {total:.1f}s; making {possible}")
@@ -550,10 +551,11 @@ def rule_values(scenes: list[dict], policy: dict) -> dict:
         "length_fix": f"mỗi video {MIN_VIDEO_S:.0f}-{MAX_VIDEO_S:.0f} giây (mục tiêu {TARGET_VIDEO_S:.0f} giây)",
         "coverage_rule": coverage_rule,
         "coverage_fix": coverage_fix,
-        "reuse_rules": (f"- Một scene được dùng trong tối đa {MAX_SCENE_USES} video.\n"
-                        f"- Hai video bất kỳ dùng chung không quá {MAX_SHARED_RATIO * 100:g}% "
+        "reuse_rules": ((f"- Một scene được dùng trong tối đa {MAX_SCENE_USES} video.\n" if MAX_SCENE_USES else
+                         "- Một scene được dùng trong bao nhiêu video cũng được (kể cả mọi video).\n")
+                        + f"- Hai video bất kỳ dùng chung không quá {MAX_SHARED_RATIO * 100:g}% "
                         "số scene của video ngắn hơn."),
-        "reuse_fix": f"mỗi scene tối đa {MAX_SCENE_USES} video, ",
+        "reuse_fix": f"mỗi scene tối đa {MAX_SCENE_USES} video, " if MAX_SCENE_USES else "",
     }
     if MAX_SHARED_RUN_S > 0:
         values["reuse_rules"] += (
@@ -899,7 +901,8 @@ def find_problems(answer: dict, scenes: list[dict], policy: dict) -> list[str]:
     unused = [n for n, where in uses.items() if not where]
     if unused and policy["cover_all"]:
         problems.append(f"Scene chưa được dùng ở video nào: {unused}.")
-    overused = {} if FULL_SOURCE else {n: where for n, where in uses.items() if len(where) > MAX_SCENE_USES}
+    overused = {} if FULL_SOURCE or not MAX_SCENE_USES else {
+        n: where for n, where in uses.items() if len(where) > MAX_SCENE_USES}
     for n, where in overused.items():
         problems.append(f"Scene {n} dùng trong {len(where)} video {where}, tối đa {MAX_SCENE_USES}.")
 
@@ -1271,7 +1274,7 @@ def main() -> int:
                 "scenes may be reused freely")
         else:
             log(f"Video length: target {TARGET_VIDEO_S:g}s ({MIN_VIDEO_S:g}-{MAX_VIDEO_S:g}s)")
-            log(f"Reuse: a scene in at most {MAX_SCENE_USES} videos, {MAX_SHARED_RATIO * 100:g}% shared scenes, "
+            log(f"Reuse: a scene in at most {MAX_SCENE_USES or 'every'} videos, {MAX_SHARED_RATIO * 100:g}% shared scenes, "
                 f"shared runs of at most {MAX_SHARED_RUN_S:g}s (0 = no limit)")
         log(f"Source passages: target {SOURCE_RUN_TARGET_S:g}s, at most {SOURCE_RUN_MAX_S:g}s (0 = no limit)")
         load_jump_cuts(scenelog.with_name("jump_cuts.json"), scenes)

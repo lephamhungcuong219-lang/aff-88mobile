@@ -132,7 +132,8 @@ export type RunEvent =
  */
 export function suggestVideoCount(durationS: number, targetS: number, maxUses: number, sharedPercent: number): number | null {
   if (!(durationS > 0) || !(targetS > 0)) return null;
-  const usable = durationS * (1 + (Math.min(Math.max(sharedPercent, 0), 100) / 100) * Math.max(maxUses - 1, 0));
+  const uses = maxUses > 0 ? maxUses : 10; // 0 = mọi video đầu ra (tối đa 10 video)
+  const usable = durationS * (1 + (Math.min(Math.max(sharedPercent, 0), 100) / 100) * Math.max(uses - 1, 0));
   return Math.max(1, Math.min(10, Math.floor(usable / targetS)));
 }
 
