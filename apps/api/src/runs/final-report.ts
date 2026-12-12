@@ -10,6 +10,17 @@ export interface ReportVideo {
   durationText: string | null;
   transcript: string | null;
   warnings: string[];
+  /** "Đoạn trùng dài nhất với video gốc", giây. */
+  sourceOverlapS: number | null;
+  /** "Đoạn trùng dài nhất với các video khác": từng video, giây. */
+  videoOverlaps: { index: number; seconds: number }[];
+}
+
+/** Số giây kiểu Việt ("2,83 giây") → 2.83; null nếu không đọc được. */
+function seconds(text: string | null | undefined): number | null {
+  const m = /(\d+(?:[.,]\d+)?)/.exec(text ?? "");
+  const n = m ? Number(m[1]!.replace(",", ".")) : NaN;
+  return Number.isFinite(n) ? n : null;
 }
 
 const SECTION = /^={20,}\s*\nVIDEO (\d+)\s*\n={20,}\s*$/m;
@@ -45,6 +56,12 @@ export function parseReport(text: string): ReportVideo[] {
       durationText: value("Thời lượng:"),
       transcript: indented("Lời thoại").join(" ") || null,
       warnings: indented("CẦN XEM LẠI:").map((w) => w.replace(/^-\s*/, "")),
+      sourceOverlapS: seconds(value("Đoạn trùng dài nhất với video gốc:")),
+      videoOverlaps: indented("Đoạn trùng dài nhất với các video khác:").flatMap((line) => {
+        const m = /^Video (\d+):\s*(.+)$/.exec(line);
+        const s = m ? seconds(m[2]) : null;
+        return m && s !== null ? [{ index: Number(m[1]), seconds: s }] : [];
+      }),
     });
   }
   return videos;

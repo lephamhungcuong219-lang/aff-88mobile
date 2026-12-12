@@ -65,6 +65,9 @@ Environment:
     REORDER_SOURCE_RUN_MAX_S    optional: SOURCE_RUN_MAX_S in seconds, default 3
                      (see reuse_limits; also used with TARGET_VIDEO_S=0)
     REORDER_AVOID_JUMP_CUTS     optional: 1 (default) = no jump cuts, 0 = rule off
+    REORDER_ONE_BLOCK_PER_SHOT  optional: 1 (default) = the parts of one long shot cut into equal
+                                parts (stats.json -> scene_detection.long_shots_split) are used in
+                                a video as one block, in order; 0 = rule off
 
 Files (next to <output_json>):
     request.json        the request body sent to Gemini (first call; retries
@@ -153,6 +156,7 @@ EDGE_BLOCK_SCENES = 2       # an opening/closing block of at most this many scen
 MIN_TOPICS, MIN_TOPICS_SCENES = 3, 10  # with at least this many scenes: at least this many topics
 MAX_TOPIC_SHARE = 0.6       # ... and no topic with more than this share of the scenes
 JUMP_CUTS: set[tuple[int, int]] = set()  # (a, b): scene b must not come right after scene a
+SPLIT_SHOTS: list[list[int]] = []  # parts of one long shot (split_video.py): one block per video
 SOURCE_RUN_TARGET_S = 2.7
 SOURCE_RUN_MAX_S = 3.0
 
@@ -207,7 +211,7 @@ QUY TẮC BẮT BUỘC (sẽ được kiểm tra tự động):
 {coverage_rule}
 {reuse_rules}
 - Chỉ trả về scene_number theo thứ tự trong từng video. KHÔNG tự tính timestamp.
-{source_rule}{jump_rule}- Giữ cạnh nhau những scene thuộc cùng một hành động/câu nói liên tục nếu tách ra sẽ vô nghĩa,
+{source_rule}{jump_rule}{shot_rule}- Giữ cạnh nhau những scene thuộc cùng một hành động/câu nói liên tục nếu tách ra sẽ vô nghĩa,
   miễn là không vi phạm các quy tắc ở trên.
 - "key_points": 2-3 ý chính cụ thể (thông số, lợi ích, điểm khác biệt) mà lời thoại của video đó nên nói,
   lấy từ những gì video gốc thực sự thể hiện (hình, chữ trên màn hình, lời nói). Không bịa thông số;
@@ -224,7 +228,7 @@ Không cần viết lại "source_script", "source_script_vi", "source_story": �
 Nếu một video quá ngắn vì góc của nó thiếu cảnh, hãy kết hợp thêm khía cạnh khác vào video đó
 hoặc gộp nó với video khác. Khi phải tách hai scene, ưu tiên xen scene CÙNG chủ đề để không làm đứt mạch.
 Nhắc lại: {length_fix}, {count_fix}{coverage_fix}
-{coherence_fix}{reuse_fix}{source_fix}{jump_fix}không lặp scene trong cùng một video.
+{coherence_fix}{reuse_fix}{source_fix}{jump_fix}{shot_fix}không lặp scene trong cùng một video.
 """
 
 SCENE_ITEM = {
@@ -435,6 +439,49 @@ def load_jump_cuts(path: Path, scenes: list[dict]) -> None:
         log(f"WARNING: could not read {path}: {exc!r}; jump cuts are not checked")
 
 
+def load_split_shots(path: Path, scenes: list[dict]) -> None:
+    """Long shots cut into equal parts (split_video.py, stats.json); no file = no rule.
+
+    The parts show the same place and look alike: spread over one video (A _ C _ D _ F) they
+    look like the same footage coming back. Each video may use them as one block only.
+    """
+    global SPLIT_SHOTS
+    SPLIT_SHOTS = []
+    if not switch("REORDER_ONE_BLOCK_PER_SHOT", True):
+        return
+    try:
+        shots = json.loads(path.read_text(encoding="utf-8-sig"))["scene_detection"]["long_shots_split"]
+        known = {s["scene_number"] for s in scenes}
+        for shot in shots:
+            parts = sorted(int(n) for n in shot["scenes"] if int(n) in known)
+            if len(parts) >= 2:
+                SPLIT_SHOTS.append(parts)
+    except FileNotFoundError:
+        log(f"{path.name} not found (older job): split long shots are not checked")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        log(f"WARNING: could not read split long shots from {path}: {exc!r}; they are not checked")
+
+
+def shot_of(number: int) -> list[int] | None:
+    return next((parts for parts in SPLIT_SHOTS if number in parts), None)
+
+
+def scattered_shots(plan: list[int]) -> list[tuple[list[int], list[int]]]:
+    """Long shots whose parts a video uses other than as one block in source order.
+
+    Returns (parts of the shot, parts the video uses in its order) for each such shot.
+    """
+    found = []
+    for parts in SPLIT_SHOTS:
+        where = [i for i, n in enumerate(plan) if n in parts]
+        if len(where) < 2:
+            continue
+        block = all(b == a + 1 and plan[b] == plan[a] + 1 for a, b in zip(where, where[1:]))
+        if not block:
+            found.append((parts, [plan[i] for i in where]))
+    return found
+
+
 def use_full_source(scenes: list[dict]) -> None:
     """FULL_SOURCE: the target is the source length; minimum and maximum follow it as in
     video_length (a source of 49 s -> 44..54 s; the maximum cannot be reached without
@@ -613,6 +660,18 @@ def rule_values(scenes: list[dict], policy: dict) -> dict:
             "  đoạn ở giữa (như 20 rồi 22) hoặc ngược thứ tự (như 21 rồi 20) thì hình nhảy, trông như bị lỗi.\n"
             f"  Các cặp KHÔNG được nối thẳng trong video này (xen scene khác vào giữa, ưu tiên cùng chủ đề):\n{pairs}\n")
         values["jump_fix"] = "không nối thẳng hai scene nằm trong danh sách gây giật hình, "
+    values["shot_rule"] = values["shot_fix"] = ""
+    if SPLIT_SHOTS:
+        shots = "\n".join(f"  scene {parts[0]}-{parts[-1]} ({len(parts)} phần)" for parts in SPLIT_SHOTS)
+        values["shot_rule"] = (
+            "- CẢNH QUAY LIỀN BỊ CHIA NHỎ: các nhóm dưới đây là CÙNG MỘT cảnh quay liền, được chia thành nhiều scene cho dễ cắt.\n"
+            "  Các phần trông gần như giống nhau (cùng khung cảnh) dù mô tả có khác. Trong MỘT video, mỗi nhóm chỉ được dùng thành\n"
+            "  MỘT khối liền, đúng thứ tự (ví dụ 47, 48), và vẫn theo giới hạn thời lượng đoạn giống video gốc ở trên. KHÔNG rải\n"
+            "  các phần của một nhóm ra nhiều chỗ trong video (như 47, 7, 48, 8, 49): người xem sẽ thấy cùng một cảnh lặp đi lặp\n"
+            "  lại. Các phần còn lại để cho video khác."
+            + (" Với luật dùng hết scene, dùng ít nhất MỘT phần của mỗi nhóm là đủ.\n" if policy["cover_all"] else "\n")
+            + f"{shots}\n")
+        values["shot_fix"] = "mỗi cảnh quay liền bị chia nhỏ chỉ dùng thành một khối liền trong một video, "
     return values
 
 
@@ -896,9 +955,16 @@ def find_problems(answer: dict, scenes: list[dict], policy: dict) -> list[str]:
         if jumps:
             problems.append(f"Video {index}: nối thẳng hai scene cùng góc quay nhưng không nối tiếp nhau trong video gốc "
                             f"nên bị giật hình: {', '.join(jumps)}. Hãy xen scene khác vào giữa, ưu tiên cùng chủ đề.")
+        for parts, used in scattered_shots(valid):
+            first = min(used) if min(used) + 1 in parts else parts[0]
+            problems.append(
+                f"Video {index}: scene {parts[0]}-{parts[-1]} là CÙNG MỘT cảnh quay liền nhưng bị dùng rải rác hoặc sai thứ tự "
+                f"({', '.join(map(str, used))}), người xem thấy cùng một khung cảnh lặp lại. Chỉ giữ MỘT khối liền đúng thứ tự "
+                f"(như {first}, {first + 1}), thay các phần còn lại bằng scene khác cùng chủ đề.")
 
     uses = {n: [i for i, plan in enumerate(plans, start=1) if n in plan] for n in durations}
-    unused = [n for n, where in uses.items() if not where]
+    unused = [n for n, where in uses.items() if not where
+              and not any(uses[m] for m in (shot_of(n) or []))]  # one part used = the long shot is used
     if unused and policy["cover_all"]:
         problems.append(f"Scene chưa được dùng ở video nào: {unused}.")
     overused = {} if FULL_SOURCE or not MAX_SCENE_USES else {
@@ -985,6 +1051,7 @@ def build_output(answer: dict, scenes: list[dict], model: str, policy: dict) -> 
             "source_run_target_s": SOURCE_RUN_TARGET_S,
             "source_run_max_s": SOURCE_RUN_MAX_S,
             "jump_cut_pairs": len(JUMP_CUTS),
+            "split_shots": SPLIT_SHOTS,
             "max_switch_ratio": MAX_SWITCH_RATIO,
             "keep_topics_together": KEEP_TOPICS_TOGETHER,
             "target_videos": policy["target"],
@@ -1279,6 +1346,8 @@ def main() -> int:
         log(f"Source passages: target {SOURCE_RUN_TARGET_S:g}s, at most {SOURCE_RUN_MAX_S:g}s (0 = no limit)")
         load_jump_cuts(scenelog.with_name("jump_cuts.json"), scenes)
         log(f"Jump cuts: {len(JUMP_CUTS)} pairs of scenes must not follow each other")
+        load_split_shots(scenelog.with_name("stats.json"), scenes)
+        log(f"Split long shots used as one block per video: {SPLIT_SHOTS or 'none'}")
         log(f"Coherence: at most {MAX_SWITCH_RATIO * 100:g}% of the joints change the topic, "
             f"topics kept together: {'yes' if KEEP_TOPICS_TOGETHER else 'no'}, "
             f"every scene used: {'yes' if USE_ALL_SCENES else 'no'}")

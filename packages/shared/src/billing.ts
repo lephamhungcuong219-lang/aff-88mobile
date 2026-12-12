@@ -26,6 +26,8 @@ export const STORAGE_PACK_PRICE = 15_000;
 export const STORAGE_PACK_DAYS = 30;
 export const KEEP_DAYS_FREE = 7;
 export const KEEP_DAYS_PACK = 30;
+/** File thành phần (mọi thứ trừ video final và log) được giữ tối đa bấy nhiêu ngày sau khi run xong, mọi tài khoản. */
+export const KEEP_DAYS_PARTS = 7;
 /** Số video tối đa của một run khi "Số video tối đa" = 0 (Gemini tự quyết), để giữ chỗ credit. */
 export const MAX_VIDEOS_PER_RUN = 10;
 /** Đơn nạp chưa trả hết hạn sau (phút). */
@@ -193,6 +195,8 @@ export interface RunBillingDto {
   refunded: number;
   /** Video final được giữ tới lúc này (null: run chưa xong hoặc chưa thành công). */
   keptUntil: string | null;
+  /** File thành phần được giữ tới lúc này rồi tự dọn (null: run chưa xong hoặc đã dọn). */
+  partsKeptUntil: string | null;
   /** Đã xoá file khi hết hạn lưu (hoặc admin xoá). */
   filesDeletedAt: string | null;
 }

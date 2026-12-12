@@ -321,6 +321,8 @@ export class RunsService {
         durationText: info?.durationText ?? null,
         transcript: info?.transcript ?? null,
         warnings: info?.warnings ?? [],
+        sourceOverlapS: info?.sourceOverlapS ?? null,
+        videoOverlaps: info?.videoOverlaps ?? [],
       });
     }
     return { videos, report };

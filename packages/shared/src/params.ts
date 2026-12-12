@@ -165,6 +165,11 @@ export const PARAMS: ParamDef[] = [
     label: "Tránh nối hai cảnh gây giật hình", fallback: true,
     help: "Không nối thẳng hai cảnh cùng góc quay, hình gần như giống nhau.",
   },
+  {
+    key: "REORDER_ONE_BLOCK_PER_SHOT", kind: "bool", group: "source", target: { env: "REORDER_ONE_BLOCK_PER_SHOT" },
+    label: "Mỗi cảnh quay dài chỉ dùng một khối trong một video", fallback: true,
+    help: "Các phần của một cảnh quay dài bị chia nhỏ phải đứng liền nhau, đúng thứ tự, không rải khắp video.",
+  },
 
   // ----- Mạch lạc -----
   {

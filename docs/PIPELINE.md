@@ -332,7 +332,8 @@ Quy tắc kiểm tra (sai thì gửi lỗi lại cho Gemini trong cùng cuộc t
 - hai video dùng chung tối đa `REORDER_MAX_SHARED_PERCENT`% số cảnh của video ngắn hơn;
 - mỗi đoạn trùng giữa hai video dài không quá `REORDER_MAX_SHARED_RUN_S` giây;
 - trong một video, mỗi đoạn từ 2 cảnh có số liền nhau tăng dần (giống video gốc) dài không quá `REORDER_SOURCE_RUN_MAX_S` giây;
-- không nối thẳng hai cảnh trong `jump_cuts.json` (`REORDER_AVOID_JUMP_CUTS=1`, đặt 0 để tắt; job cũ không có file thì bỏ qua).
+- không nối thẳng hai cảnh trong `jump_cuts.json` (`REORDER_AVOID_JUMP_CUTS=1`, đặt 0 để tắt; job cũ không có file thì bỏ qua);
+- các phần của một cảnh quay dài bị chia đều (`stats.json` → `scene_detection.long_shots_split`) chỉ được dùng trong một video thành một khối liền, đúng thứ tự, không rải ra nhiều chỗ (`REORDER_ONE_BLOCK_PER_SHOT=1`, đặt 0 để tắt). Với luật dùng hết cảnh, dùng một phần của nhóm là đủ.
 
 `reorder.json`:
 ```
@@ -562,7 +563,7 @@ Video có cảnh caption 2 dòng thì tấm kính cao đủ 2 dòng suốt video
 
 **`stats.txt`** (`final_report.py`): ghi sau khi ghép xong mọi video, cho người đăng video đọc (tiếng Việt, UTF-8). Gồm tóm tắt
 từng video ổn hay cần xem lại, tiêu đề gợi ý, thời lượng, đoạn trùng dài nhất với video gốc và với từng video khác, lời thoại,
-và cảnh báo: đoạn trùng video gốc quá dài, đoạn không dò thấy phụ đề tiếng Trung, thiếu file. Lỗi khi ghi file này chỉ ghi log,
+và cảnh báo: đoạn trùng video gốc quá dài, thiếu file. Lỗi khi ghi file này chỉ ghi log,
 không làm job thất bại. Trang Results của apps/web hiện và cho tải file này. Ghi lại cho job cũ: `python -m post_process.final_report <tts_json> <final_dir>` (stdout `txt:<đường dẫn>` / `fail`).
 
 Tuỳ chọn âm thanh: `--music <awemeId>.mp3` thêm nhạc nền (lặp, mờ dần 1 giây cuối) ở `--music-volume`;
@@ -577,7 +578,7 @@ python -m post_process.compose_videos "{{ $json.stdout.trim().replace(/^json:/, 
 
 | Ở đâu | Gì |
 |---|---|
-| `.env` | `GEMINI_API_KEY`, `GEMINI_MODEL` (bước 5, 8); `SCENE_MAX_S`, `SCENE_PART_S`, `SCENE_TRIM_S` (bước 3); `REORDER_TARGET_VIDEOS`, `TARGET_VIDEO_S`, `REORDER_MAX_SCENE_USES`, `REORDER_MAX_SHARED_PERCENT`, `REORDER_MAX_SHARED_RUN_S`, `REORDER_SOURCE_RUN_TARGET_S`, `REORDER_SOURCE_RUN_MAX_S`, `REORDER_AVOID_JUMP_CUTS`, `REORDER_MIN_VIDEOS`, `REORDER_USE_ALL_SCENES`, `REORDER_MAX_SWITCH_PERCENT`, `REORDER_KEEP_TOPICS_TOGETHER`, `REORDER_MAX_ATTEMPTS` (bước 5, chạy tay; app dùng `GEMINI_ANSWER_ATTEMPTS=1`); `GEMINI_TTS_MODEL`, `GEMINI_TTS_FALLBACK_MODEL`, `GEMINI_TTS_RPM`, `GEMINI_TTS_VOICES`, `GEMINI_TTS_ACCENT` (bước 9). Đổi `.env` thì phải tạo lại container |
+| `.env` | `GEMINI_API_KEY`, `GEMINI_MODEL` (bước 5, 8); `SCENE_MAX_S`, `SCENE_PART_S`, `SCENE_TRIM_S` (bước 3); `REORDER_TARGET_VIDEOS`, `TARGET_VIDEO_S`, `REORDER_MAX_SCENE_USES`, `REORDER_MAX_SHARED_PERCENT`, `REORDER_MAX_SHARED_RUN_S`, `REORDER_SOURCE_RUN_TARGET_S`, `REORDER_SOURCE_RUN_MAX_S`, `REORDER_AVOID_JUMP_CUTS`, `REORDER_ONE_BLOCK_PER_SHOT`, `REORDER_MIN_VIDEOS`, `REORDER_USE_ALL_SCENES`, `REORDER_MAX_SWITCH_PERCENT`, `REORDER_KEEP_TOPICS_TOGETHER`, `REORDER_MAX_ATTEMPTS` (bước 5, chạy tay; app dùng `GEMINI_ANSWER_ATTEMPTS=1`); `GEMINI_TTS_MODEL`, `GEMINI_TTS_FALLBACK_MODEL`, `GEMINI_TTS_RPM`, `GEMINI_TTS_VOICES`, `GEMINI_TTS_ACCENT` (bước 9). Đổi `.env` thì phải tạo lại container |
 | `Dockerfile` | Alpine 3.24 (`apk`), ffmpeg, font Noto, Python 3.14, OpenCV/numpy từ `apk`, `uv`, `post_process` copy vào `/opt/post_process` |
 | `docker-compose.yml` | `./media` -> `/data/media`, `./n8n_data` -> `/home/node/.n8n` |
 | Hằng số đầu mỗi script | ngưỡng quy tắc (thời lượng video, số lần dùng cảnh, kích thước caption, tốc độ đọc…) |

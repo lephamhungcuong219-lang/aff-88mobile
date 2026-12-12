@@ -168,6 +168,40 @@ Từ khi có tuần đầu miễn phí và lựa chọn "key của Acme", credit
 - [ ] Hoàn tiền credit chưa dùng: ra mắt khi hệ thống vượt 10.000 người dùng, như một đợt ra mắt gây chú ý.
 - [ ] Thanh toán bằng thẻ quốc tế (Stripe).
 
+**Backlog chất lượng video:**
+
+- [x] **Các phần của một cảnh quay liền bị xen kẽ trong cùng video (ghi 12/12/2026; đã làm 12/12: bước 1-4 và công tắc
+  `REORDER_ONE_BLOCK_PER_SHOT`; bước 5 không cần vì kế hoạch vi phạm không bao giờ được chấp nhận, video vi phạm bị bỏ).**
+  - *Vấn đề:* cảnh quay liền dài hơn `SCENE_MAX_S` được chia đều thành nhiều phần (`split_video.py` → `scene_cuts.split_long`),
+    mỗi phần là một cảnh riêng, đánh số liền nhau. Gemini (bước `gemini_reorder`) lại chọn nhiều phần của cùng cảnh quay đó
+    cho một video và xen cảnh khác vào giữa, kiểu A _ C _ D _ F. Người xem thấy cùng một khung cảnh hiện đi hiện lại,
+    như nội dung cũ bị lặp, không mạch lạc và không mới.
+  - *Ví dụ (run 28, thư mục `run-27-4119f5`, video gốc 7529440433760947456):* cảnh quay liền 41,2-54,4s (13,2s, tai nghe đặt
+    cạnh bàn phím chơi game) được chia thành 9 phần, cảnh 42-50 (~1,46s mỗi phần).
+    - Video 5: `61 11 [47] 7 [48] 8 [49] 38 [50] 4 …`. Bốn phần liền nhau 47-50 bị xen bởi 7, 8, 38 (0:02-0:10 của video).
+    - Video 4: `5 35 14 74 [42] 39 [43] 40 [44] 58 [45] 57 [46] 15 …`, cùng kiểu xen kẽ.
+  - *Nguyên nhân (giả thuyết):* luật "đoạn giống video gốc" (`REORDER_SOURCE_RUN_MAX_S` = 3s) cấm đặt liền nhau các cảnh có
+    số liền nhau quá 3s, tức tối đa 2 phần (2 × 1,5s). Muốn dùng nhiều hơn 2 phần, Gemini xen cảnh khác vào để lách luật. Luật
+    tránh giật hình (`jump_cuts.json`) chỉ cấm *đặt sát nhau* hai phần không liền nhau, không cấm xen kẽ.
+  - *Hướng sửa đề xuất: luật "một cảnh quay liền = một khối" trong `gemini_reorder.py`.*
+    1. **Nhận diện nhóm.** Đọc `stats.json` → `scene_detection.long_shots_split` (đã có sẵn trước bước sắp cảnh, cùng chỗ đọc
+       `jump_cuts.json`). Mỗi phần tử là một nhóm, ví dụ nhóm 42-50.
+    2. **Nói rõ cho Gemini trong prompt.** Thêm một luật kèm danh sách nhóm: "Các scene 42-50 là CÙNG MỘT cảnh quay liền, chia
+       nhỏ cho dễ cắt. Trong một video, chỉ được chọn MỘT khối liền, đúng thứ tự (ví dụ 47, 48), không quá
+       `REORDER_SOURCE_RUN_MAX_S` giây. Không rải các phần khác của nhóm ra chỗ khác trong video; các phần còn lại để cho video
+       khác." Hiện Gemini chỉ thấy các phần như cảnh riêng có mô tả khác nhau, nên không biết chúng là cùng một khung cảnh.
+    3. **Kiểm tra kế hoạch.** Trong phần kiểm tra (cạnh luật đoạn giống video gốc và luật giật hình): với mỗi video và mỗi
+       nhóm, lấy các vị trí của phần thuộc nhóm; nếu chúng không nằm thành một khối liền thì báo lỗi, ví dụ "Video 5: cảnh quay
+       liền 42-50 bị rải ra 4 chỗ (47, 48, 49, 50). Chỉ giữ một khối liền, thay các phần còn lại bằng scene khác cùng chủ
+       đề." Gemini sửa lại như các luật khác (cùng cuộc trò chuyện, tính vào lượt chạy lại).
+    4. **Không để luật mâu thuẫn với "Use all scenes".** 9 phần × tối đa 2 phần mỗi video cần ít nhất 5 video mới dùng hết;
+       run 4 video thì không thể. Đề xuất: với luật dùng hết cảnh, một nhóm được tính là đã dùng khi có ít nhất một phần của
+       nó được dùng; các phần còn lại không bắt buộc. Báo cáo vẫn ghi phần nào không dùng.
+    5. **Thêm vào `stats.txt` / review.** Ghi trong báo cáo từng video nếu kế hoạch cuối (sau khi hết lượt sửa) vẫn còn nhóm
+       bị rải, để người dùng thấy khi xem lại.
+  - *Lưu ý:* nên bật bằng công tắc mới (ví dụ `REORDER_ONE_BLOCK_PER_SHOT`, mặc định bật) để so sánh trước / sau. Thử lại trên
+    video gốc 7529440433760947456: video 4 và 5 mỗi video chỉ còn một khối 1-2 phần của nhóm 42-50.
+
 ## Ghi chú cho Sales
 
 Người đã vào đọc hướng dẫn setup Apify và Gemini là khách hàng tiềm năng: Sales chủ động liên hệ, không để họ tự bơi rồi hoặc tự làm tiếp, hoặc bỏ cuộc.

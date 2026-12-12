@@ -21,6 +21,7 @@ export const ADVANCED_KEYS = [
   "REORDER_SOURCE_RUN_TARGET_S",
   "REORDER_SOURCE_RUN_MAX_S",
   "REORDER_AVOID_JUMP_CUTS",
+  "REORDER_ONE_BLOCK_PER_SHOT",
   "REORDER_MAX_SWITCH_PERCENT",
   "REORDER_KEEP_TOPICS_TOGETHER",
   "SCENE_MAX_S",
@@ -113,6 +114,7 @@ export function labelFor(key: string, t: Dict): string {
     REORDER_SOURCE_RUN_TARGET_S: p.sourceTarget,
     REORDER_SOURCE_RUN_MAX_S: p.sourceMax,
     REORDER_AVOID_JUMP_CUTS: p.jumpCuts,
+    REORDER_ONE_BLOCK_PER_SHOT: p.oneBlockPerShot,
     REORDER_MAX_SWITCH_PERCENT: p.switchPercent,
     REORDER_KEEP_TOPICS_TOGETHER: p.keepTopics,
     SCENE_MAX_S: p.sceneMax,
@@ -434,6 +436,8 @@ export function ProcessSettingsPanel(props: PanelProps) {
                   </div>
                   <div style={{ height: 16 }} />
                   {toggle("REORDER_AVOID_JUMP_CUTS", p.jumpCuts)}
+                  <div style={{ height: 12 }} />
+                  {toggle("REORDER_ONE_BLOCK_PER_SHOT", p.oneBlockPerShot)}
                 </div>
                 <div className="group">
                   <p className="group__title">{p.coherence}</p>

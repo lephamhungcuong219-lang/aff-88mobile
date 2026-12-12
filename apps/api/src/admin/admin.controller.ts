@@ -411,7 +411,12 @@ export class AdminController {
   async sweep(@Body() raw: unknown, @Req() req: Request) {
     const dryRun = obj(raw).dryRun !== false;
     const result = await this.retention.sweep(dryRun);
-    if (!dryRun) await this.log(req, "retention.sweep", null, { jobs: result.jobs.length, freedBytes: result.freedBytes });
+    if (!dryRun) await this.log(req, "retention.sweep", null, {
+      jobs: result.jobs.length,
+      freedBytes: result.freedBytes,
+      partsJobs: result.parts.length,
+      partsFreedBytes: result.partsFreedBytes,
+    });
     return result;
   }
 

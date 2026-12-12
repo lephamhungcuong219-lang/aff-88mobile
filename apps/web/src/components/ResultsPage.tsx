@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { PARAMS, type RunDetailDto, type RunStorageDto } from "@media/shared";
+import { PARAMS, type FinalVideoDto, type RunDetailDto, type RunStorageDto } from "@media/shared";
 import { api, ApiError } from "@/client/api";
 import { useRunData } from "@/client/run-data";
 import { useLocale, useT } from "@/i18n/client";
@@ -73,6 +73,7 @@ export function ResultsPage() {
   const keys = billing?.keyMode ?? "own";
   const charged = (billing?.charged ?? 0) - (billing?.refunded ?? 0);
   const video = videos[Math.min(current, Math.max(0, videos.length - 1))];
+  const overlaps = readOverlaps(video);
 
   const downloadAll = () => {
     // Chưa có endpoint zip: tải lần lượt từng file
@@ -135,6 +136,11 @@ export function ResultsPage() {
             <span className="stat__label">{t.results.keptUntil}</span>
             <span className="stat__value">{date(keptUntil, locale)}</span>
             <span className="stat__note">{t.results.daysLeft(daysLeft)}</span>
+            {(run?.cleanedAt || billing?.partsKeptUntil) && (
+              <span className="stat__note">
+                {billing?.partsKeptUntil ? t.results.partsUntil(date(billing.partsKeptUntil, locale)) : t.results.partsCleaned}
+              </span>
+            )}
           </div>
         </div>
 
@@ -248,6 +254,18 @@ export function ResultsPage() {
                   <p className="vinfo__angle">{video.angle}</p>
                 </div>
               )}
+              {(overlaps.source !== null || overlaps.others.length > 0) && (
+                <Overlaps
+                  source={overlaps.source}
+                  others={overlaps.others}
+                  sourceLimit={limitParam(run?.params.REORDER_SOURCE_RUN_MAX_S)}
+                  sharedLimit={limitParam(run?.params.REORDER_MAX_SHARED_RUN_S)}
+                  onPick={(index) => {
+                    const at = videos.findIndex((v) => v.index === index);
+                    if (at >= 0) setCurrent(at);
+                  }}
+                />
+              )}
               {video.transcript && (
                 <div className="vo">
                   <div className="vo__head">
@@ -294,6 +312,70 @@ function shortDuration(text: string | null): string {
   if (!text) return "";
   const first = text.split(",").length > 2 ? text.split(",").slice(0, 2).join(",") : text.split(",")[0];
   return `${first?.trim()}  ·  `;
+}
+
+/** Mức tối đa (giây) từ tham số của run; 0 / thiếu = không giới hạn. */
+function limitParam(v: unknown): number | null {
+  return typeof v === "number" && v > 0 ? v : null;
+}
+
+/** Đoạn trùng của video; API cũ (chưa có hai trường này) hoặc báo cáo thiếu dòng → không có gì để hiện. */
+function readOverlaps(video: FinalVideoDto | undefined): { source: number | null; others: FinalVideoDto["videoOverlaps"] } {
+  const source = typeof video?.sourceOverlapS === "number" ? video.sourceOverlapS : null;
+  const others = Array.isArray(video?.videoOverlaps) ? video.videoOverlaps : [];
+  return { source, others };
+}
+
+/**
+ * Đoạn trùng dài nhất của video (đọc từ stats.txt): với video gốc và với từng video khác của run.
+ * Vượt mức tối đa của run thì tô màu cảnh báo; bấm một video khác để chuyển sang xem video đó.
+ */
+function Overlaps({ source, others, sourceLimit, sharedLimit, onPick }: {
+  source: number | null;
+  others: FinalVideoDto["videoOverlaps"];
+  sourceLimit: number | null;
+  sharedLimit: number | null;
+  onPick: (index: number) => void;
+}) {
+  const t = useT();
+  const locale = useLocale();
+  const fmt = (s: number, digits = 2) =>
+    t.results.overlapSeconds(s.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits }));
+  const over = (s: number, limit: number | null) => limit !== null && s > limit + 1e-6;
+  return (
+    <div className="overlap">
+      <span className="vinfo__label">{t.results.overlap}</span>
+      {source !== null && (
+        <div className="overlap__row">
+          <span className="overlap__name">{t.results.overlapSource}</span>
+          <span className={`overlap__value${over(source, sourceLimit) ? " is-over" : ""}`}>
+            {fmt(source)}
+            {sourceLimit !== null && <span className="overlap__limit"> · {t.results.overlapLimit(sourceLimit.toLocaleString(locale))}</span>}
+          </span>
+        </div>
+      )}
+      {others.length > 0 && (
+        <div className="overlap__row overlap__row--top">
+          <span className="overlap__name">
+            {t.results.overlapOthers}
+            {sharedLimit !== null && <span className="overlap__limit"> · {t.results.overlapLimit(sharedLimit.toLocaleString(locale))}</span>}
+          </span>
+          <div className="overlap__chips">
+            {others.map((o) => (
+              <button
+                key={o.index}
+                type="button"
+                className={`overlap__chip${over(o.seconds, sharedLimit) ? " is-over" : ""}`}
+                onClick={() => onPick(o.index)}
+              >
+                {t.results.overlapVideo(o.index)} <b>{fmt(o.seconds)}</b>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 type Mode = "clean" | "delete";

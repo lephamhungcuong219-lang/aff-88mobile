@@ -112,6 +112,11 @@ Mỗi tài khoản mới có 200MB lưu trữ miễn phí với hạn 7 ngày m�
 
 Gói +5GB (49.000đ) và +20GB (149.000đ) để sau, khi có dữ liệu về dung lượng người dùng thực sự cần.
 
+**File thành phần (chốt 12/12):** mọi thứ của một run ngoài video final và log (video gốc, clip từng cảnh, file tạm, video
+trung gian) chỉ được giữ tối đa **7 ngày** sau khi run xong, áp dụng cho mọi tài khoản, kể cả khi có gói dung lượng hay
+hạn lưu admin đặt (`KEEP_DAYS_PARTS`). Hết hạn thì tự "Dọn dữ liệu" (mỗi giờ một lần): run vẫn xem và tải video final
+được theo hạn lưu của nó, nhưng không chạy tiếp từ giữa được nữa, chỉ chạy lại từ đầu.
+
 ## Hạng tài khoản
 
 VIP đến tự động từ mức chi tiêu, không phải mua; chỉ hạng cao nhất (VIP Pro, mở sau) mới bán dưới dạng gói 30 ngày trả trước.

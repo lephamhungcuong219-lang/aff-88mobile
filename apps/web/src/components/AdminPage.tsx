@@ -10,7 +10,7 @@ import { PROFILE_SECRETS } from "@media/shared";
 import { ApiError, request } from "@/client/api";
 import { refreshAccount } from "@/lib/account";
 import { fileSize } from "@/lib/format";
-import { money } from "@/lib/pricing";
+import { KEEP_DAYS_PARTS, money } from "@/lib/pricing";
 
 type Tab = "overview" | "users" | "runs" | "orders" | "keys" | "audit";
 
@@ -163,7 +163,7 @@ function Login({ onDone }: { onDone: () => void }) {
 function OverviewTab({ run }: { run: Runner }) {
   const [data, setData] = useState<Overview | null>(null);
   const [cap, setCap] = useState("");
-  const [sweep, setSweep] = useState<{ dryRun: boolean; jobs: { jobId: string; runIds: number[]; userId: number; keptUntil: string; bytes: number }[]; freedBytes: number; expiredOrders: number } | null>(null);
+  const [sweep, setSweep] = useState<{ dryRun: boolean; jobs: { jobId: string; runIds: number[]; userId: number; keptUntil: string; bytes: number }[]; freedBytes: number; expiredOrders: number; parts: { jobId: string; userId: number }[]; partsFreedBytes: number } | null>(null);
   const load = useCallback(() => {
     void run(() => adm<Overview>("/overview")).then((d) => {
       if (!d) return;
@@ -227,7 +227,7 @@ function OverviewTab({ run }: { run: Runner }) {
       </section>
       <section className="adm__card">
         <h3>Dọn video hết hạn lưu</h3>
-        <p className="adm__muted">Xoá file của thư mục job quá hạn (7 / 30 ngày hoặc hạn đặt tay), giữ bản ghi run. Đóng đơn nạp quá hạn.</p>
+        <p className="adm__muted">Dọn file thành phần (trừ video final và log) của mọi thư mục job đã xong quá {KEEP_DAYS_PARTS} ngày; việc này tự chạy mỗi giờ. Xoá file của thư mục job quá hạn lưu video (7 / 30 ngày hoặc hạn đặt tay), giữ bản ghi run. Đóng đơn nạp quá hạn.</p>
         <div className="adm__row">
           <button type="button" className="btn btn--sm" onClick={() => void run(() => adm<NonNullable<typeof sweep>>("/retention/sweep", json("POST", { dryRun: true }))).then((r) => r && setSweep(r))}>
             Chạy thử (không xoá)
@@ -248,6 +248,10 @@ function OverviewTab({ run }: { run: Runner }) {
             {sweep.dryRun ? "Sẽ xoá" : "Đã xoá"} {sweep.jobs.length} thư mục ({fileSize(sweep.dryRun ? sweep.jobs.reduce((a, j) => a + j.bytes, 0) : sweep.freedBytes)})
             {sweep.jobs.length > 0 && `: ${sweep.jobs.map((j) => `${j.jobId} (user ${j.userId})`).join(", ")}`}
             {!sweep.dryRun && ` · ${sweep.expiredOrders} đơn nạp quá hạn`}
+            <br />
+            {sweep.dryRun ? "Sẽ dọn file thành phần của" : "Đã dọn file thành phần của"} {(sweep.parts ?? []).length} thư mục
+            {!sweep.dryRun && ` (${fileSize(sweep.partsFreedBytes ?? 0)})`}
+            {(sweep.parts ?? []).length > 0 && `: ${(sweep.parts ?? []).map((j) => `${j.jobId} (user ${j.userId})`).join(", ")}`}
           </p>
         )}
       </section>

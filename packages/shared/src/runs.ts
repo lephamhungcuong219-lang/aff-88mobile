@@ -154,6 +154,10 @@ export interface FinalVideoDto {
   transcript: string | null;
   /** Các điểm "CẦN XEM LẠI" trong báo cáo. */
   warnings: string[];
+  /** Đoạn trùng dài nhất với video gốc (giây); null khi báo cáo không có. */
+  sourceOverlapS: number | null;
+  /** Đoạn trùng dài nhất với từng video khác của run (giây). */
+  videoOverlaps: { index: number; seconds: number }[];
 }
 
 export interface FinalVideosDto {

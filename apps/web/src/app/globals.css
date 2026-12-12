@@ -2646,6 +2646,84 @@ input:checked + .radio {
   color: var(--warning-text);
 }
 
+.overlap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.overlap__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.overlap__row--top {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.overlap__name {
+  color: var(--text-secondary);
+}
+
+.overlap__value {
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.overlap__limit {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.overlap__value.is-over,
+.overlap__chip.is-over,
+.overlap__chip.is-over b {
+  color: var(--warning-text);
+}
+
+.overlap__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.overlap__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-default);
+  border-radius: 999px;
+  background: var(--surface-subtle);
+  font-size: 12px;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.overlap__chip b {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.overlap__chip:hover {
+  border-color: var(--border-input);
+  background: var(--surface-muted);
+}
+
+.overlap__chip.is-over {
+  border-color: var(--warning-border);
+  background: var(--warning-bg);
+}
+
 .vo {
   display: flex;
   flex-direction: column;

@@ -7,7 +7,7 @@ Usage:
 compose_videos.py calls write_report() when all videos are done. Run this script to write the
 file again for a job that already has its final videos.
 
-Reads (next to tts_json): reorder.json, stats.json, clean/captions.json. A missing file only
+Reads (next to tts_json): reorder.json, stats.json. A missing file only
 leaves its part out of the report.
 
 Stdout: 'txt:<absolute final_dir>/stats.txt' on success, or exactly 'fail'.
@@ -68,17 +68,6 @@ def length_of(path: Path) -> float | None:
         return None
 
 
-def merged(spans: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    """Spans that touch, joined."""
-    result: list[tuple[float, float]] = []
-    for start, end in sorted(spans):
-        if result and start <= result[-1][1] + 0.05:
-            result[-1] = (result[-1][0], max(end, result[-1][1]))
-        else:
-            result.append((start, end))
-    return result
-
-
 def longest_source_passage(scenes: list[dict]) -> tuple[float, float, float]:
     """(seconds, start, end) of the longest passage of the source in a video.
 
@@ -122,25 +111,9 @@ def overlap_part(index: int, plans: dict[int, dict], rules: dict) -> tuple[list[
     return lines, warnings
 
 
-def caption_part(scenes: list[dict], captions: dict) -> list[str]:
-    """Warnings about places where Chinese text may still be visible."""
-    clips = captions.get("clips")
-    if not clips:
-        return []
-    if not captions.get("caption_line"):
-        return ["Không tìm thấy dòng phụ đề tiếng Trung trong video gốc: xem cả video để chắc không còn chữ Trung."]
-    missing = merged([(s["out_start"], s["out_end"]) for s in scenes
-                      if not clips.get(s.get("source_file", ""), {}).get("caption")])
-    if not missing:
-        return []
-    return ["Không dò thấy phụ đề tiếng Trung ở " + ", ".join(span(a, b) for a, b in missing)
-            + ": xem lại đoạn này có còn chữ Trung không."]
-
-
 def build_report(tts_file: Path, final_dir: Path, prefix: str = "") -> str:
     folder = tts_file.parent
     tts, plan, stats = read_json(tts_file), read_json(folder / "reorder.json"), read_json(folder / "stats.json")
-    captions = read_json(folder / "clean" / "captions.json")
     plans = {v["video_index"]: v for v in plan.get("videos", [])}
     sections, summary = [], []
 
@@ -165,7 +138,6 @@ def build_report(tts_file: Path, final_dir: Path, prefix: str = "") -> str:
             lines, found = overlap_part(index, plans, plan.get("rules") or {})
             body += lines
             warnings += found
-            warnings += caption_part(scenes, captions)
         text = " ".join(s["text"].strip() for s in video.get("segments") or [])
         if text:
             body += ["", "Lời thoại (do AI viết, kiểm tra số liệu và tên sản phẩm trước khi đăng):", f"  {text}"]

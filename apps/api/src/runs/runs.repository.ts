@@ -4,6 +4,7 @@ import type { TransactionSql } from "postgres";
 import {
   KEEP_DAYS_FREE,
   KEEP_DAYS_PACK,
+  KEEP_DAYS_PARTS,
   STEPS,
   type KeyMode,
   type RunBillingDto,
@@ -401,6 +402,12 @@ export class RunsRepository {
     return new Date(row.finished_at.getTime() + (pack ? KEEP_DAYS_PACK : KEEP_DAYS_FREE) * 86_400_000);
   }
 
+  /** Hạn giữ file thành phần: lúc xong + KEEP_DAYS_PARTS, mọi tài khoản; null khi chưa xong hoặc đã dọn / xoá. */
+  static partsKeptUntil(row: Pick<RunRow, "finished_at" | "cleaned_at" | "files_deleted_at">): Date | null {
+    if (!row.finished_at || row.cleaned_at || row.files_deleted_at) return null;
+    return new Date(row.finished_at.getTime() + KEEP_DAYS_PARTS * 86_400_000);
+  }
+
   private billing(row: RunRow): RunBillingDto | null {
     if (!row.user_id) return null;
     return {
@@ -412,6 +419,7 @@ export class RunsRepository {
       freeVideosHeld: row.free_videos_hold,
       refunded: Number(row.refunded_amount),
       keptUntil: iso(RunsRepository.keptUntil(row)),
+      partsKeptUntil: iso(RunsRepository.partsKeptUntil(row)),
       filesDeletedAt: iso(row.files_deleted_at),
     };
   }
