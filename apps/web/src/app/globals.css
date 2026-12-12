@@ -1320,6 +1320,8 @@ p {
   display: grid;
   grid-row: span 3;
   grid-template-rows: subgrid;
+  /* một cột đúng bằng ô; thiếu dòng này cột giãn theo nội dung (ô chọn có chữ dài tràn sang ô bên) */
+  grid-template-columns: minmax(0, 1fr);
   row-gap: 7px;
 }
 
