@@ -216,7 +216,11 @@ QUY TẮC BẮT BUỘC (sẽ được kiểm tra tự động):
 - "key_points": 2-3 ý chính cụ thể (thông số, lợi ích, điểm khác biệt) mà lời thoại của video đó nên nói,
   lấy từ những gì video gốc thực sự thể hiện (hình, chữ trên màn hình, lời nói). Không bịa thông số;
   số liệu trong "title", "summary", "key_points" phải đúng như trong "source_script" hoặc chữ trên hình.
-- Viết "angle", "title", "summary", "key_points", "description", "reason" bằng tiếng Việt.
+- Viết "angle", "title", "summary", "key_points", "description", "reason" bằng tiếng Việt, đã BẢN ĐỊA HOÁ cho người Việt:
+  không nói giá bằng tệ (so sánh giá thì quy về mức người Việt hình dung được, vd. "tai nghe nghìn tệ" -> "tai nghe vài triệu"),
+  không đếm bằng "vạn", không nhắc sàn / app / dịp lễ / tiếng lóng chỉ có ở Trung Quốc (Taobao, 618, yyds...), đổi đơn vị
+  kiểu Trung (cân 斤, tấc 寸...) sang kg, cm... Lời thoại sẽ được viết từ các trường này.
+  Riêng "source_script_vi" là bản dịch sát để đối chiếu, giữ đúng như lời gốc.
 """
 
 FIX_PROMPT = """\

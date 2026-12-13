@@ -933,6 +933,13 @@ p {
   font-size: 12px;
 }
 
+/* Lỗi của một ô trong form: hiện ngay khi nhập sai, thay cho dòng gợi ý */
+.field__error {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--danger-text);
+}
+
 /* Mã lỗi (E_*) đi kèm mô tả: mã giữ nguyên để tra log, mô tả theo ngôn ngữ */
 .err-code {
   display: inline-block;
@@ -1325,8 +1332,8 @@ p {
   row-gap: 7px;
 }
 
-.grid2 > .field:not(:has(> .help)),
-.grid3 > .field:not(:has(> .help)) {
+.grid2 > .field:not(:has(> .help, > .field__error)),
+.grid3 > .field:not(:has(> .help, > .field__error)) {
   grid-row: span 2;
 }
 

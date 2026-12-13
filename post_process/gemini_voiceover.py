@@ -121,9 +121,39 @@ QUY TẮC BẮT BUỘC (sẽ được kiểm tra tự động):
 - Chỉ dùng thông tin có trong video (hình, chữ, lời nói). Không bịa thông số, không hứa hẹn quá mức.
 - Số liệu (thông số, thời gian, phiên bản) và tên sản phẩm phải ĐÚNG NHƯ lời gốc hoặc chữ trên hình, không thêm bớt số 0
   hay dời dấu thập phân. "Tiêu đề gợi ý" và "Ý chính" ở trên mà khác lời gốc thì theo lời gốc. Không chắc thì không nêu con số.
-- Không nêu giá bằng tệ/nhân dân tệ hay quy đổi tiền; có thể nói chung kiểu "giá cực mềm".
+- BẢN ĐỊA HOÁ cho người xem Việt Nam (xem mục bên dưới).
 - "tts_style": một câu tiếng Anh mô tả cách đọc cho máy đọc (Gemini TTS), ví dụ
   "Speak Vietnamese in an upbeat, energetic, friendly sales tone, fairly fast."
+
+BẢN ĐỊA HOÁ (bắt buộc, áp dụng cho cả "text" lẫn "spoken"):
+Lời thoại phải nghe như một người Việt đang review cho người Việt, KHÔNG như bản dịch từ tiếng Trung.
+Video gốc làm cho người xem Trung Quốc nên đầy chi tiết chỉ người Trung mới hiểu. Với MỖI chi tiết như vậy, tự hỏi:
+"người Việt lướt TikTok nghe câu này có hiểu ngay và thấy tự nhiên không?". Nếu không: đổi sang thứ tương đương
+quen thuộc ở Việt Nam; không có thứ tương đương thì nói chung chung hoặc bỏ. Các nhóm hay gặp (chỉ là ví dụ, không phải
+danh sách đủ, gặp trường hợp khác cũng xử lý theo cùng tinh thần):
+- Tiền và giá: không bao giờ nói tệ, nhân dân tệ, RMB, "khối", "hào", không quy đổi tỷ giá, không nêu giá cụ thể.
+  Câu so sánh giá thì giữ ý so sánh nhưng quy về mức người Việt hình dung được, nói phỏng chừng:
+  "giá mềm hơn cả tai nghe nghìn tệ" -> "giá mềm hơn cả tai nghe vài triệu"; "chưa tới trăm tệ" -> "chưa tới vài trăm nghìn";
+  "vài chục tệ" -> "giá chỉ bằng ly trà sữa" hoặc "giá cực mềm"; "đồ xịn mấy vạn tệ" -> "đồ xịn cả chục triệu".
+- Cách đếm số kiểu Trung: không dùng "vạn", "ức"; nói theo nghìn, triệu, tỷ (1 vạn = 10 nghìn).
+- Đơn vị đo truyền thống của Trung Quốc (cân 斤 = 0,5 kg, lạng 两 = 50 g, thước 尺, tấc 寸, "bình" 平 = mét vuông...):
+  đổi sang kg, g, cm, m² và quy đổi CHÍNH XÁC; không chắc thì không nêu con số.
+- Sàn, app, dịch vụ chỉ có ở Trung Quốc (Taobao, Tmall, JD, Pinduoduo, Xiaohongshu, WeChat, Alipay, Weibo, Douyin,
+  Meituan...): không nhắc tên; nói chung "các sàn", "giỏ hàng", "app" hoặc "TikTok Shop" khi rủ mua.
+- Ngày hội mua sắm, lễ tết riêng của Trung Quốc (618, Song 11 / ngày độc thân, 520, Thất tịch, Song 12...):
+  đổi sang dịp quen thuộc ở Việt Nam (sale giữa năm, sale 11/11, Valentine, Tết...) hoặc bỏ.
+- Khí hậu, địa lý, đời sống: "mùa đông phương Bắc lạnh khô", "sưởi sàn", tên thành phố Trung Quốc, ký túc xá đại học,
+  kỳ thi gaokao, tàu điện ngầm giờ cao điểm... -> bối cảnh Việt Nam (trời nóng ẩm, mùa mưa, đi xe máy, ở trọ, đi làm văn phòng)
+  hoặc nói chung. Chỉ đổi BỐI CẢNH, không bịa thêm công dụng mà video không cho thấy.
+- Tiếng lóng, meme, thành ngữ mạng Trung (yyds, 绝绝子, 打工人, 种草, 拔草, 智商税, 平替...): dùng cách nói tương đương
+  của giới trẻ Việt ("đỉnh của chóp", "dân văn phòng", "mê", "chốt đơn", "tiền mất tật mang", "bản thay thế giá rẻ"),
+  không dịch nghĩa đen.
+- Chuẩn, chứng nhận, quy định chỉ có ở Trung Quốc (3C, 国标...), tên người nổi tiếng hay KOL Trung Quốc: bỏ, hoặc nói chung
+  "đạt chuẩn an toàn" nếu video có cho thấy.
+- Xưng hô, cách nói kiểu Trung ("các bảo bối", "gia đình ơi" (家人们), "thân", "tiểu tiên nữ"): đổi sang cách xưng "mình" - "bạn"
+  đã nêu ở trên, hoặc "mọi người", "các bạn".
+Bản địa hoá KHÔNG được làm sai thông số kỹ thuật của sản phẩm (dung lượng pin, thời gian dùng, kích thước, công suất...):
+những con số đó giữ nguyên như lời gốc, chỉ đổi đơn vị khi là đơn vị kiểu Trung.
 """
 
 FIX_PROMPT = """\
@@ -132,7 +162,8 @@ Lời thoại vừa rồi chưa đạt:
 
 Hãy sửa lại và trả về TOÀN BỘ lời thoại theo đúng schema. Nhắc lại: tổng "spoken" khoảng {target} âm tiết
 (từ {min_syl} đến {max_syl}), mỗi "text" tối đa {max_chars} ký tự, và "spoken" giữ đúng từng chữ tiếng Việt
-của "text" (chỉ số, ký hiệu, viết tắt, từ nước ngoài được viết thành cách đọc).
+của "text" (chỉ số, ký hiệu, viết tắt, từ nước ngoài được viết thành cách đọc), và mọi chi tiết chỉ người Trung Quốc
+mới hiểu (tiền tệ, sàn, đơn vị, dịp lễ, tiếng lóng...) đã được bản địa hoá cho người Việt.
 """
 
 RESPONSE_SCHEMA = {
@@ -259,6 +290,33 @@ def build_request(plan: dict, video: dict, proxy: Path, limits: dict) -> dict:
     }
 
 
+# Chi tiết kiểu Trung Quốc còn sót lại trong lời thoại (xem BẢN ĐỊA HOÁ trong PROMPT). Chỉ bắt những chỗ chắc chắn sai:
+# "tệ" một mình còn là "dở" ("không tệ chút nào") nên chỉ bắt khi đi với số / nghìn / trăm...
+_NUMBER_WORD = r"(?:\d[\d.,]*|một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười|mươi|chục|trăm|nghìn|ngàn|vạn|mấy|vài)"
+LOCALIZATION_CHECKS = [
+    (re.compile(rf"\b{_NUMBER_WORD}\s+tệ\b|nhân dân tệ|\b(?:RMB|CNY|NDT)\b|[¥￥元块]", re.IGNORECASE),
+     "đang nói giá bằng tiền Trung Quốc; quy về mức giá người Việt hình dung được (vd. \"tai nghe nghìn tệ\" -> "
+     "\"tai nghe vài triệu\") hoặc nói \"giá cực mềm\""),
+    (re.compile(rf"\b{_NUMBER_WORD}\s+vạn\b|\bvạn\s+tệ\b|[万亿]", re.IGNORECASE),
+     "đang đếm số kiểu Trung Quốc (vạn); nói theo nghìn / triệu / tỷ"),
+    (re.compile(r"\b(?:taobao|tmall|pinduoduo|xiaohongshu|wechat|weixin|alipay|weibo|douyin|meituan|jd\.com"
+                r"|đào bảo|thiên miêu|tiểu hồng thư|kinh đông)\b", re.IGNORECASE),
+     "đang nhắc sàn / app của Trung Quốc; nói chung \"các sàn\", \"giỏ hàng\" hoặc \"TikTok Shop\""),
+    (re.compile(r"\b(?:song thập nhất|song 11|lễ độc thân|thất tịch|gaokao)\b", re.IGNORECASE),
+     "đang nhắc dịp / bối cảnh riêng của Trung Quốc; đổi sang dịp quen thuộc ở Việt Nam hoặc bỏ"),
+]
+
+
+def localization_problems(text: str) -> list[str]:
+    """Hints for Chinese-only details (currency, platforms...) left in a line; [] when it reads as Vietnamese."""
+    found = []
+    for pattern, hint in LOCALIZATION_CHECKS:
+        match = pattern.search(text)
+        if match:
+            found.append(f"\"{match.group(0)}\": {hint}")
+    return found
+
+
 def find_problems(answer: dict, limits: dict) -> list[str]:
     segments = answer.get("segments")
     if not isinstance(segments, list) or not segments:
@@ -272,6 +330,8 @@ def find_problems(answer: dict, limits: dict) -> list[str]:
         else:
             if len(text) > limits["max_chars"]:
                 problems.append(f"Đoạn {i}: \"{text}\" dài {len(text)} ký tự, tối đa {limits['max_chars']}.")
+            for hint in localization_problems(f"{text} {spoken}"):
+                problems.append(f"Đoạn {i} chưa bản địa hoá: {hint}.")
             notes = spoken_mismatch(text, spoken)
             if notes:
                 problems.append(f"Đoạn {i}: \"spoken\" khác \"text\" ({'; '.join(notes)}). "

@@ -213,11 +213,22 @@ export function ProcessSettingsPanel(props: PanelProps) {
   const p = t.panel;
   const { original, setOriginal } = props;
   const [advancedOpen, setAdvancedOpen] = useState(true);
-  const [showErrors, setShowErrors] = useState(false);
 
-  const set = (key: string, value: string | boolean) => setForm({ ...form, [key]: value });
+  const set = (key: string, value: string | boolean) => {
+    const next = { ...form, [key]: value };
+    // tối đa 0 (Gemini tự quyết) thì tối thiểu cũng là 0
+    if (key === "REORDER_TARGET_VIDEOS" && num(next, key) === 0) next.REORDER_MIN_VIDEOS = "0";
+    setForm(next);
+  };
+  // cài đặt đã lưu có tối đa 0 mà tối thiểu khác 0: đưa tối thiểu về 0
+  const maxZero = num(form, "REORDER_TARGET_VIDEOS") === 0;
+  useEffect(() => {
+    if (maxZero && num(form, "REORDER_MIN_VIDEOS") !== 0) setForm({ ...form, REORDER_MIN_VIDEOS: "0" });
+  }, [maxZero, form, setForm]);
   const issues = useMemo(() => validate(form, t), [form, t]);
   const invalid = new Set(issues.map((i) => i.key));
+  // lỗi hiện ngay khi nhập sai (không đợi bấm Chạy): dưới ô bị sai, và tóm tắt ở chân panel
+  const errorOf = (key: string) => issues.find((i) => i.key === key)?.message;
   const targetZero = num(form, "TARGET_VIDEO_S") === 0;
   const estimate = estimateVideos(form, Number(original));
   const advancedChanged = ADVANCED_KEYS.some((k) => String(form[k]) !== String(defaults[k]));
@@ -238,10 +249,7 @@ export function ProcessSettingsPanel(props: PanelProps) {
   }, [onClose]);
 
   const execute = () => {
-    if (issues.length) {
-      setShowErrors(true);
-      return;
-    }
+    if (issues.length) return;
     onExecute();
   };
 
@@ -253,7 +261,7 @@ export function ProcessSettingsPanel(props: PanelProps) {
         <label className="label" htmlFor={`f-${key}`}>
           {label}
         </label>
-        <div className={`input${showErrors && invalid.has(key) ? " is-invalid" : ""}${opts.disabled ? " is-disabled" : ""}`}>
+        <div className={`input${invalid.has(key) ? " is-invalid" : ""}${opts.disabled ? " is-disabled" : ""}`}>
           <input
             id={`f-${key}`}
             inputMode="decimal"
@@ -267,7 +275,13 @@ export function ProcessSettingsPanel(props: PanelProps) {
           />
           {opts.suffix && <span className="input__suffix">{opts.suffix}</span>}
         </div>
-        {opts.help && <p className="help">{opts.help}</p>}
+        {errorOf(key) ? (
+          <p className="field__error" role="alert">
+            {errorOf(key)}
+          </p>
+        ) : (
+          opts.help && <p className="help">{opts.help}</p>
+        )}
       </div>
     );
   };
@@ -324,11 +338,17 @@ export function ProcessSettingsPanel(props: PanelProps) {
             style={{ "--fill": `${(Number.isFinite(v) ? v : 0) * 100}%` } as React.CSSProperties}
             onChange={(e) => set(key, e.target.value)}
           />
-          <div className={`input${showErrors && invalid.has(key) ? " is-invalid" : ""}`}>
+          <div className={`input${invalid.has(key) ? " is-invalid" : ""}`}>
             <input type="number" step={0.01} min={0} max={1} value={String(form[key] ?? "")} disabled={opts.disabled} onChange={(e) => set(key, e.target.value)} aria-label={label} />
           </div>
         </div>
-        {opts.help && <p className="help">{opts.help}</p>}
+        {errorOf(key) ? (
+          <p className="field__error" role="alert">
+            {errorOf(key)}
+          </p>
+        ) : (
+          opts.help && <p className="help">{opts.help}</p>
+        )}
       </div>
     );
   };
@@ -355,7 +375,10 @@ export function ProcessSettingsPanel(props: PanelProps) {
             <SectionHead n="01" title={p.basic.title} description={p.basic.description} />
             <div className="grid2">
               {numberField("REORDER_TARGET_VIDEOS", p.maxVideos, { help: p.maxVideosHelp })}
-              {numberField("REORDER_MIN_VIDEOS", p.minVideos, { help: p.minVideosHelp })}
+              {numberField("REORDER_MIN_VIDEOS", p.minVideos, {
+                help: maxZero ? p.minVideosAuto : p.minVideosHelp,
+                disabled: maxZero,
+              })}
             </div>
             <div style={{ height: 22 }} />
             <p className="label">{p.duration}</p>
@@ -397,7 +420,12 @@ export function ProcessSettingsPanel(props: PanelProps) {
           {/* 02 — Voiceover */}
           <section className="sec">
             <SectionHead n="02" title={p.voice.title} description={p.voice.description} />
-            <VoicePicker value={String(form.GEMINI_TTS_VOICES ?? "")} onChange={(v) => set("GEMINI_TTS_VOICES", v)} invalid={showErrors && invalid.has("GEMINI_TTS_VOICES")} />
+            <VoicePicker value={String(form.GEMINI_TTS_VOICES ?? "")} onChange={(v) => set("GEMINI_TTS_VOICES", v)} invalid={invalid.has("GEMINI_TTS_VOICES")} />
+            {errorOf("GEMINI_TTS_VOICES") && (
+              <p className="field__error" role="alert">
+                {errorOf("GEMINI_TTS_VOICES")}
+              </p>
+            )}
             <div style={{ height: 22 }} />
             <div className="grid3">
               {select("GEMINI_TTS_ACCENT", p.accent)}
@@ -486,7 +514,7 @@ export function ProcessSettingsPanel(props: PanelProps) {
         </div>
 
         <div className="panel__foot">
-          {showErrors && issues.length > 0 && (
+          {issues.length > 0 && (
             <div className="validation" role="alert">
               <p className="validation__title">{p.fixTitle}</p>
               <ul>
@@ -512,7 +540,7 @@ export function ProcessSettingsPanel(props: PanelProps) {
               id="panel-execute"
               type="button"
               className="btn btn--primary"
-              disabled={blocked}
+              disabled={blocked || issues.length > 0}
               title={!url.trim() ? p.urlMissing : p.shortcut}
               onClick={execute}
             >
@@ -523,7 +551,6 @@ export function ProcessSettingsPanel(props: PanelProps) {
               className="btn"
               onClick={() => {
                 setForm(defaults);
-                setShowErrors(false);
               }}
             >
               {p.reset}
