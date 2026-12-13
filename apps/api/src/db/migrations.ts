@@ -270,4 +270,19 @@ export const MIGRATIONS: string[] = [
         then interval '30 days' else interval '7 days' end
   where r.keep_until is null and r.finished_at is not null;
   `,
+  // 10: phiên admin lưu ở server (cookie là token ngẫu nhiên, ở đây chỉ giữ hash): thoát admin / đăng xuất / hết 12 giờ
+  // là thu hồi thật, cookie bị chép cũng hết dùng được. key_fp: dấu của ADMIN_TOKEN lúc đăng nhập, đổi token là mọi
+  // phiên cũ hết hiệu lực.
+  `
+  create table admin_sessions (
+    token_hash  text primary key,
+    key_fp      text not null,
+    ip          text,
+    user_agent  text,
+    created_at  timestamptz not null default now(),
+    expires_at  timestamptz not null,
+    revoked_at  timestamptz
+  );
+  create index admin_sessions_expires_idx on admin_sessions (expires_at);
+  `,
 ];

@@ -31,7 +31,7 @@ import { ProfilesService } from "../profiles/profiles.service.js";
 import { RetentionService } from "../retention/retention.service.js";
 import { RunsRepository } from "../runs/runs.repository.js";
 import { RunsService } from "../runs/runs.service.js";
-import { ADMIN_COOKIE, AdminGuard, adminCookieValue, safeEqual } from "./admin.guard.js";
+import { ADMIN_COOKIE, ADMIN_SESSION_HOURS, AdminGuard, AdminSessions, safeEqual } from "./admin.guard.js";
 import { AdminService } from "./admin.service.js";
 
 const RUN_STATUSES: RunStatus[] = ["queued", "running", "success", "failed", "cancelled", "interrupted"];
@@ -57,6 +57,8 @@ export class AdminSessionController {
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly admin: AdminService,
+    private readonly sessions: AdminSessions,
+    private readonly auth: AuthService,
   ) {}
 
   @Post("login")
@@ -69,14 +71,19 @@ export class AdminSessionController {
       await this.admin.audit("login_failed", null, {}, clientIp(req));
       throw new UnauthorizedException("Sai mã truy cập");
     }
-    setCookie(res, ADMIN_COOKIE, adminCookieValue(token), { maxAgeS: 12 * 3600, secure: this.config.auth.cookieSecure });
+    // phiên admin và phiên người dùng loại trừ nhau: thu hồi phiên cũ (cả hai loại) trên trình duyệt này trước
+    await this.sessions.revoke(req);
+    await this.auth.endUserSession(req, res);
+    const session = await this.sessions.create(req);
+    setCookie(res, ADMIN_COOKIE, session, { maxAgeS: ADMIN_SESSION_HOURS * 3600, secure: this.config.auth.cookieSecure });
     await this.admin.audit("login", null, {}, clientIp(req));
     return { ok: true };
   }
 
   @Post("logout")
   @HttpCode(200)
-  logout(@Res({ passthrough: true }) res: Response) {
+  async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
+    await this.sessions.revoke(req);
     clearCookie(res, ADMIN_COOKIE);
     return { ok: true };
   }

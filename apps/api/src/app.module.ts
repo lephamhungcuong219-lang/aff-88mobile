@@ -1,6 +1,6 @@
 import { Module } from "@nestjs/common";
 import { AdminController, AdminSessionController } from "./admin/admin.controller.js";
-import { AdminGuard } from "./admin/admin.guard.js";
+import { AdminGuard, AdminSessions } from "./admin/admin.guard.js";
 import { AdminService } from "./admin/admin.service.js";
 import { ApifyService } from "./apify/apify.service.js";
 import { AuthController } from "./auth/auth.controller.js";
@@ -46,6 +46,7 @@ import { RunsService } from "./runs/runs.service.js";
     BillingService,
     AuthService,
     UserGuard,
+    AdminSessions,
     AdminGuard,
     PipelineService,
     RunsService,

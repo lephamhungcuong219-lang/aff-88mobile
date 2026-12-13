@@ -16,6 +16,7 @@ import type { AuthMethod, KeyMode, OtpStartDto, UserDto } from "@media/shared";
 import { BillingService } from "../billing/billing.service.js";
 import { clearCookie, clientIp, readCookie, setCookie } from "../common/http.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
+import { ADMIN_COOKIE, AdminSessions } from "../admin/admin.guard.js";
 import { DbService } from "../db/db.service.js";
 
 export const SESSION_COOKIE = "acme_sid";
@@ -81,6 +82,7 @@ export class AuthService {
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly db: DbService,
     private readonly billing: BillingService,
+    private readonly adminSessions: AdminSessions,
   ) {}
 
   private get sql() {
@@ -89,7 +91,15 @@ export class AuthService {
 
   // ----- Phiên -----
 
+  /**
+   * Mở phiên người dùng. Phiên người dùng và phiên admin loại trừ nhau trên một trình duyệt: phiên cũ (người dùng hay
+   * admin) trên trình duyệt này bị thu hồi trước. Admin "vào tài khoản người dùng" cũng vậy: thành người dùng đó, muốn
+   * quay lại trang admin thì đăng nhập admin lại.
+   */
   async createSession(userId: number, req: Request, res: Response, impersonatedBy: string | null = null): Promise<void> {
+    await this.endUserSession(req, res);
+    await this.adminSessions.revoke(req);
+    clearCookie(res, ADMIN_COOKIE);
     const token = randomBytes(32).toString("base64url");
     const expires = new Date(Date.now() + this.config.auth.sessionDays * 86_400_000);
     await this.sql`
@@ -121,10 +131,18 @@ export class AuthService {
     return { id: Number(row.user_id), row: user, sessionId: Number(row.id), impersonated: !!row.impersonated_by };
   }
 
-  async signOut(req: Request, res: Response): Promise<void> {
+  /** Thu hồi phiên người dùng của trình duyệt này (nếu có) và xoá cookie. */
+  async endUserSession(req: Request, res: Response): Promise<void> {
     const token = readCookie(req, SESSION_COOKIE);
     if (token) await this.sql`update sessions set revoked_at = now() where token_hash = ${sha256(token)} and revoked_at is null`;
     clearCookie(res, SESSION_COOKIE);
+  }
+
+  async signOut(req: Request, res: Response): Promise<void> {
+    await this.endUserSession(req, res);
+    // đăng xuất là thoát hết: phiên admin trên trình duyệt này cũng bị thu hồi
+    await this.adminSessions.revoke(req);
+    clearCookie(res, ADMIN_COOKIE);
   }
 
   // ----- OTP -----

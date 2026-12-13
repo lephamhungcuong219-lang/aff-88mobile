@@ -359,7 +359,7 @@ function UserDetailView({ run, id, onBack }: { run: Runner; id: number; onBack: 
             type="button"
             className="btn btn--sm btn--primary"
             onClick={() =>
-              void run(() => adm(`/users/${id}/impersonate`, json("POST")), "Đã vào tài khoản").then(async (r) => {
+              void run(() => adm(`/users/${id}/impersonate`, json("POST")), "Đã vào tài khoản (phiên admin trên trình duyệt này đã thoát)").then(async (r) => {
                 if (r === undefined) return;
                 await refreshAccount();
                 window.open("/", "_blank");
