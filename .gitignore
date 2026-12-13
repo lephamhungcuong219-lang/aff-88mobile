@@ -119,6 +119,8 @@ downloads/
 eggs/
 .eggs/
 lib/
+# mã nguồn web (không phải thư mục lib của Python)
+!apps/web/src/lib/
 lib64/
 parts/
 sdist/

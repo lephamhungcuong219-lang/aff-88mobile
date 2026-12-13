@@ -22,6 +22,7 @@ import type {
   RunStorageDto,
   StepKey,
   StoragePlanId,
+  TxQuery,
 } from "@media/shared";
 
 export class ApiError extends Error {
@@ -88,7 +89,11 @@ export const api = {
     request<MeDto>("/api/me", { method: "PATCH", body: JSON.stringify(patch) }),
   acceptTerms: () => request<MeDto>("/api/me/accept-terms", post()),
   // ----- Ví, nạp tiền -----
-  transactions: (limit = 50, offset = 0) => request<TxListDto>(`/api/billing/transactions?limit=${limit}&offset=${offset}`),
+  transactions: (query: TxQuery = {}) => {
+    const params = new URLSearchParams();
+    for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== "") params.set(k, String(v));
+    return request<TxListDto>(`/api/billing/transactions?${params}`);
+  },
   createTopup: (amount: number, method: PayMethod) => request<TopupOrderDto>("/api/billing/topups", post({ amount, method })),
   topup: (code: string) => request<TopupOrderDto>(`/api/billing/topups/${encodeURIComponent(code)}`),
   simulateTopup: (code: string, result: "paid" | "expired") =>

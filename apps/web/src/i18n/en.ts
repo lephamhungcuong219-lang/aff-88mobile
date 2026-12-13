@@ -1,4 +1,4 @@
-import type { ErrorParams, StoragePlanId } from "@media/shared";
+import type { ErrorParams, StoragePlanId, TxGroup } from "@media/shared";
 
 /** Mô tả một mã lỗi: chuỗi cố định, hoặc hàm điền tham số đi kèm (ErrorParams). */
 type ErrorPart = string | ((p: ErrorParams) => string);
@@ -427,7 +427,6 @@ const en = {
     title: (n: number) => `${n} video${n === 1 ? "" : "s"} ready`,
     meta: (id: number, url: string, when: string) => `Run #${id}  ·  ${url}  ·  Finished ${when}`,
     cleanOrDelete: "Clean up or delete…",
-    report: "Report (stats.txt)",
     downloadAll: (size: string) => `Download all · ${size}`,
     tabVideos: "Videos",
     tabProgress: "Progress",
@@ -590,11 +589,29 @@ const en = {
     storageFree: "200 MB free, videos are kept for 7 days. Buy a storage pack for more space and 30-day video storage.",
     storageKeep: "Videos finished while you have a pack are kept for 30 days; videos finished without one are kept for 7 days.",
     planName: { "1gb": "Fling", "3gb": "Going steady", "8gb": "Committed" } as Record<StoragePlanId, string>,
-    packRow: (name: string, size: string, until: string) => `${name} pack · ${size} · ends ${until}`,
+    packSummary: (n: number, size: string) => `${n} active ${n === 1 ? "pack" : "packs"} · +${size}`,
+    packNext: (size: string, until: string) => `Next to end: ${size} on ${until}`,
+    packDetails: "Show details",
+    packRow: (name: string, count: number, size: string, until: string) =>
+      `${name}${count > 1 ? ` × ${count}` : ""} · ${size} · ends ${until}`,
     packGranted: "gift",
     addStorage: "Buy more storage",
     transactions: "Transactions",
     noTransactions: "No transactions yet.",
+    txFilter: {
+      search: "Search run ID, top-up code, amount, note",
+      group: "Transaction type",
+      allGroups: "All types",
+      groups: { topup: "Top-ups", run: "Runs", storage: "Storage packs", weekly: "Free credit", refund: "Refunds", adjust: "Adjustments" } as Record<TxGroup, string>,
+      from: "From",
+      to: "To",
+      clear: "Clear filters",
+      count: (n: number) => `${n.toLocaleString("en-US")} ${n === 1 ? "transaction" : "transactions"}`,
+      noMatch: "No transactions match these filters.",
+      prev: "Previous",
+      next: "Next",
+      page: (n: number, total: number) => `Page ${n} of ${total}`,
+    },
     tx: {
       topup: (method: string) => `Top-up via ${method}`,
       topupDetail: (when: string, amount: string, bonus: string | null) => `${when} · ${amount}${bonus ? ` + ${bonus} first top-up bonus` : ""}`,
@@ -615,8 +632,10 @@ const en = {
       title: "Buy more storage",
       body: "Each pack adds space for as long as it lasts. Packs stack: buy several and their space adds up; when one ends, only its own space is removed.",
       plans: "Choose a pack",
-      plan: (name: string, size: string, days: number) => `${name} · ${size} · ${days} days`,
+      tagline: { "1gb": "Here today, gone in a month", "3gb": "Things are heating up", "8gb": "In it for the long haul" } as Record<StoragePlanId, string>,
+      days: (n: number) => `${n} days`,
       planNote: (perGbMonth: string) => `≈ ${perGbMonth} / GB / month`,
+      bestValue: "Best value",
       capacity: "Storage",
       paidFrom: "Paid from credit",
       activeUntil: "Pack ends",

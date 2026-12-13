@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Headers, HttpCode, Inject, Logger, Param, Post, Query, UnauthorizedException, UseGuards, ServiceUnavailableException, ForbiddenException, BadRequestException } from "@nestjs/common";
 import { timingSafeEqual } from "node:crypto";
-import type { StoragePlanId } from "@media/shared";
+import { TX_GROUPS, type StoragePlanId } from "@media/shared";
+import { vnDayStart } from "../common/time.js";
 import { CurrentUser, UserGuard } from "../auth/auth.guard.js";
 import type { AuthedUser } from "../auth/auth.service.js";
 import { obj } from "../common/http.js";
@@ -17,10 +18,26 @@ export class BillingController {
   ) {}
 
   @Get("transactions")
-  transactions(@CurrentUser() user: AuthedUser, @Query() q: { limit?: string; offset?: string }) {
+  transactions(
+    @CurrentUser() user: AuthedUser,
+    @Query() q: { limit?: string; offset?: string; group?: string; q?: string; from?: string; to?: string },
+  ) {
     const limit = Math.min(Math.max(Number(q.limit) || 50, 1), 200);
     const offset = Math.max(Number(q.offset) || 0, 0);
-    return this.billing.transactions(user.id, limit, offset);
+    const group = q.group ? TX_GROUPS.find((g) => g === q.group) : undefined;
+    if (q.group && !group) throw new BadRequestException("Nhóm giao dịch không hợp lệ");
+    const day = (raw: string | undefined, name: string) => {
+      if (!raw) return undefined;
+      const at = vnDayStart(raw);
+      if (!at) throw new BadRequestException(`${name} phải có dạng YYYY-MM-DD`);
+      return at;
+    };
+    let from = day(q.from, "from");
+    let to = day(q.to, "to");
+    // chọn ngược (từ sau, tới trước) thì đổi chỗ
+    if (from && to && from > to) [from, to] = [to, from];
+    const search = typeof q.q === "string" ? q.q.slice(0, 100) : undefined;
+    return this.billing.transactions(user.id, { limit, offset, group, search, from, to });
   }
 
   @Post("topups")

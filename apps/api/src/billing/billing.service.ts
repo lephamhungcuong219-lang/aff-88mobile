@@ -31,6 +31,7 @@ import {
   type StoragePlanId,
   type TopupOrderDto,
   type TxDto,
+  type TxGroup,
   type TxKind,
   type TxListDto,
   type WalletDto,
@@ -323,10 +324,38 @@ export class BillingService {
 
   // ----- Sổ giao dịch -----
 
-  async transactions(userId: number, limit: number, offset: number): Promise<TxListDto> {
-    const rows = await this.sql<LedgerRow[]>`
-      select * from ledger where user_id = ${userId} order by created_at desc, id desc limit ${limit} offset ${offset}`;
-    const [count] = await this.sql<{ n: string }[]>`select count(*) as n from ledger where user_id = ${userId}`;
+  /**
+   * Giao dịch của người dùng, mới nhất trước, có lọc: nhóm, khoảng ngày (giờ VN, tính cả hai đầu: from = to là đúng
+   * ngày đó) và tìm theo mã run, mã đơn nạp, số tiền hoặc ghi chú.
+   */
+  async transactions(
+    userId: number,
+    q: { limit: number; offset: number; group?: TxGroup; search?: string; from?: Date; to?: Date },
+  ): Promise<TxListDto> {
+    const conds = [this.sql`user_id = ${userId}`];
+    if (q.group) {
+      const kinds: TxKind[] = q.group === "run" ? ["run", "run_failed"] : [q.group];
+      conds.push(this.sql`kind in ${this.sql(kinds)}`);
+    }
+    if (q.from) conds.push(this.sql`created_at >= ${q.from}`);
+    // `to` là ngày cuối (tính cả ngày): lấy tới trước 00:00 ngày hôm sau
+    if (q.to) conds.push(this.sql`created_at < ${addDays(q.to, 1)}`);
+    const term = q.search?.trim();
+    if (term) {
+      const like = `%${term.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      const digits = term.replace(/^#/, "").replace(/[.,\s]/g, "").replace(/đ$/i, "");
+      const ors = [this.sql`order_code ilike ${like}`, this.sql`note ilike ${like}`];
+      if (/^\d{1,15}$/.test(digits)) {
+        ors.push(this.sql`run_id = ${Number(digits)}`, this.sql`abs(paid_delta + free_delta) = ${Number(digits)}`);
+      }
+      conds.push(this.sql`(${ors.reduce((a, c) => this.sql`${a} or ${c}`)})`);
+    }
+    const where = conds.reduce((a, c) => this.sql`${a} and ${c}`);
+    const [rows, [count]] = await Promise.all([
+      this.sql<LedgerRow[]>`
+        select * from ledger where ${where} order by created_at desc, id desc limit ${q.limit} offset ${q.offset}`,
+      this.sql<{ n: string }[]>`select count(*) as n from ledger where ${where}`,
+    ]);
     return { items: rows.map(txDto), total: Number(count?.n ?? 0) };
   }
 

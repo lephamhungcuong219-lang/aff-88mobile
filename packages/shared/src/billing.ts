@@ -173,7 +173,23 @@ export interface TxDto {
 
 export interface TxListDto {
   items: TxDto[];
+  /** Số giao dịch khớp bộ lọc (để phân trang). */
   total: number;
+}
+
+/** Nhóm giao dịch để lọc ("run" gồm cả run lỗi không trừ phí). */
+export type TxGroup = "topup" | "run" | "storage" | "weekly" | "refund" | "adjust";
+export const TX_GROUPS: readonly TxGroup[] = ["topup", "run", "storage", "weekly", "refund", "adjust"];
+
+export interface TxQuery {
+  limit?: number;
+  offset?: number;
+  group?: TxGroup;
+  /** Mã run, mã đơn nạp, số tiền hoặc ghi chú. */
+  q?: string;
+  /** "YYYY-MM-DD" theo giờ Việt Nam, tính cả hai đầu: from = to là đúng ngày đó. */
+  from?: string;
+  to?: string;
 }
 
 export type OrderStatus = "pending" | "paid" | "expired" | "cancelled";

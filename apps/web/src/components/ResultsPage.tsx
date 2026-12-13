@@ -98,11 +98,6 @@ export function ResultsPage() {
             <button type="button" className="btn" disabled={!run} onClick={() => setCleaning(true)}>
               {t.results.cleanOrDelete}
             </button>
-            {data.report && (
-              <a className="btn" href={api.fileUrl(view.id, data.report)} target="_blank" rel="noreferrer">
-                {t.results.report}
-              </a>
-            )}
             {videos.length > 0 && (
               <button type="button" className="btn btn--primary" onClick={downloadAll}>
                 {t.results.downloadAll(fileSize(total))}

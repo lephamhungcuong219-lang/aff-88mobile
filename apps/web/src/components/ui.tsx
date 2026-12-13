@@ -53,7 +53,7 @@ export function Dialog({
   children,
 }: {
   onClose: () => void;
-  size?: "sm" | "lg";
+  size?: "sm" | "lg" | "xl";
   labelledBy?: string;
   children: React.ReactNode;
 }) {

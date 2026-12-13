@@ -1,4 +1,4 @@
-import type { StoragePlanId } from "@media/shared";
+import type { StoragePlanId, TxGroup } from "@media/shared";
 import { secretName, type Dict } from "./en";
 
 /** Chuỗi giao diện tiếng Việt (chỉ dùng cho người dùng ở Việt Nam). Cùng cấu trúc với en.ts. */
@@ -407,7 +407,6 @@ const vi: Dict = {
     title: (n: number) => `${n} video đã sẵn sàng`,
     meta: (id: number, url: string, when: string) => `Lần chạy #${id}  ·  ${url}  ·  Xong ${when}`,
     cleanOrDelete: "Dọn hoặc xoá…",
-    report: "Báo cáo (stats.txt)",
     downloadAll: (size: string) => `Tải tất cả · ${size}`,
     tabVideos: "Video",
     tabProgress: "Tiến độ",
@@ -570,11 +569,29 @@ const vi: Dict = {
     storageFree: "Miễn phí 200 MB, video lưu 7 ngày. Mua gói dung lượng để có thêm chỗ và lưu video 30 ngày.",
     storageKeep: "Video làm xong khi còn gói được lưu 30 ngày; làm xong lúc không có gói thì lưu 7 ngày.",
     planName: { "1gb": "Chóng phai", "3gb": "Mặn nồng", "8gb": "Gắn bó" } as Record<StoragePlanId, string>,
-    packRow: (name: string, size: string, until: string) => `Gói ${name} · ${size} · hết hạn ${until}`,
+    packSummary: (n: number, size: string) => `${n} gói đang dùng · +${size}`,
+    packNext: (size: string, until: string) => `Sắp hết hạn: ${size} vào ${until}`,
+    packDetails: "Xem chi tiết",
+    packRow: (name: string, count: number, size: string, until: string) =>
+      `${name}${count > 1 ? ` × ${count}` : ""} · ${size} · hết hạn ${until}`,
     packGranted: "tặng",
     addStorage: "Mua thêm dung lượng",
     transactions: "Giao dịch",
     noTransactions: "Chưa có giao dịch nào.",
+    txFilter: {
+      search: "Tìm mã run, mã đơn nạp, số tiền, ghi chú",
+      group: "Loại giao dịch",
+      allGroups: "Mọi loại",
+      groups: { topup: "Nạp tiền", run: "Lần chạy", storage: "Gói lưu trữ", weekly: "Credit miễn phí", refund: "Hoàn phí", adjust: "Điều chỉnh" } as Record<TxGroup, string>,
+      from: "Từ",
+      to: "Đến",
+      clear: "Xoá lọc",
+      count: (n: number) => `${n.toLocaleString("vi-VN")} giao dịch`,
+      noMatch: "Không có giao dịch nào khớp bộ lọc.",
+      prev: "Trước",
+      next: "Sau",
+      page: (n: number, total: number) => `Trang ${n} / ${total}`,
+    },
     tx: {
       topup: (method: string) => `Nạp tiền qua ${method}`,
       topupDetail: (when: string, amount: string, bonus: string | null) => `${when} · ${amount}${bonus ? ` + ${bonus} thưởng nạp lần đầu` : ""}`,
@@ -595,8 +612,10 @@ const vi: Dict = {
       title: "Mua thêm dung lượng",
       body: "Mỗi gói cộng thêm dung lượng trong thời hạn của gói. Mua nhiều gói thì dung lượng cộng dồn; gói nào hết hạn thì trừ đúng dung lượng của gói đó.",
       plans: "Chọn gói",
-      plan: (name: string, size: string, days: number) => `${name} · ${size} · ${days} ngày`,
+      tagline: { "1gb": "Đến nhanh, đi cũng nhanh", "3gb": "Đang độ nồng nàn, chưa nỡ rời", "8gb": "Nắm tay nhau thật lâu" } as Record<StoragePlanId, string>,
+      days: (n: number) => `${n} ngày`,
       planNote: (perGbMonth: string) => `≈ ${perGbMonth} / GB / tháng`,
+      bestValue: "Hời nhất",
       capacity: "Dung lượng",
       paidFrom: "Trừ vào credit",
       activeUntil: "Gói hết hạn",

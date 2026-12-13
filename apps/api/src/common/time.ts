@@ -20,6 +20,15 @@ export function vnMonthStart(now = new Date()): Date {
   return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1) - VN_OFFSET_MS);
 }
 
+/** "YYYY-MM-DD" -> 00:00 giờ VN của ngày đó (UTC); null khi sai định dạng hoặc không có ngày đó. */
+export function vnDayStart(day: string): Date | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return null;
+  const utc = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  if (new Date(utc).toISOString().slice(0, 10) !== day) return null;
+  return new Date(utc - VN_OFFSET_MS);
+}
+
 export function addDays(d: Date, days: number): Date {
   return new Date(d.getTime() + days * DAY_MS);
 }
