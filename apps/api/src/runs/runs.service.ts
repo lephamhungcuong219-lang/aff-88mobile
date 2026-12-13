@@ -139,9 +139,8 @@ export class RunsService {
         throw coded(400, "E_KEYS_MISSING", "Chưa đủ key Apify và Gemini: thêm ở trang Hồ sơ hoặc chọn key của Acme");
       }
     }
-    const packUntil = await this.billing.packUntil(userId);
-    const used = await this.storageSvc.usedBytes(userId);
-    if (used >= StorageService.quota(packUntil)) {
+    const [used, packs] = await Promise.all([this.storageSvc.usedBytes(userId), this.storageSvc.activePacks(userId)]);
+    if (used >= StorageService.quota(packs)) {
       throw coded(409, "E_STORAGE_FULL", "Hết dung lượng lưu trữ: xoá bớt video hoặc mua thêm dung lượng");
     }
     const target = Number(params.REORDER_TARGET_VIDEOS) || 0;

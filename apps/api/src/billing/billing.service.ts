@@ -16,12 +16,11 @@ import {
   FIRST_WEEK_DAYS,
   FREE_VIDEOS_FIRST_WEEK,
   ORDER_TTL_MIN,
-  STORAGE_PACK_DAYS,
-  STORAGE_PACK_PRICE,
   TOPUP_MAX,
   TOPUP_MIN,
   WEEKLY_FREE_CREDIT,
   priceFor,
+  storagePlan,
   topupBonus,
   transferContent,
   type BonusDto,
@@ -29,6 +28,7 @@ import {
   type KeyMode,
   type OrderStatus,
   type PayMethod,
+  type StoragePlanId,
   type TopupOrderDto,
   type TxDto,
   type TxKind,
@@ -51,7 +51,6 @@ interface WalletRow {
   free_week_start: Date | string | null;
   free_videos_used: number;
   topped_up_total: string;
-  storage_pack_until: Date | null;
 }
 
 interface LedgerRow {
@@ -205,7 +204,7 @@ export class BillingService {
       toppedUp,
       bonusLeft: Math.max(0, BONUS_CAP_BASE - toppedUp),
       ...bonuses,
-      storage: await this.storage.summary(userId, w.storage_pack_until),
+      storage: await this.storage.summary(userId),
       acmeKeysBusy,
     };
   }
@@ -219,12 +218,6 @@ export class BillingService {
       group by 1 order by 2 desc`;
     const bonuses = rows.map((r) => ({ source: r.source as BonusSource, amount: Number(r.amount) }));
     return { bonusTotal: bonuses.reduce((n, b) => n + b.amount, 0), bonuses };
-  }
-
-  async packUntil(userId: number): Promise<Date | null> {
-    const [row] = await this.sql<{ storage_pack_until: Date | null }[]>`
-      select storage_pack_until from wallets where user_id = ${userId}`;
-    return row?.storage_pack_until ?? null;
   }
 
   // ----- Run: giữ chỗ khi tạo, tính phí khi xong -----
@@ -453,28 +446,33 @@ export class BillingService {
 
   // ----- Dung lượng -----
 
-  /** Mua gói +1GB / 30 ngày (gia hạn nối tiếp nếu đang có gói). Trừ credit miễn phí trước. */
-  async buyStoragePack(userId: number): Promise<WalletDto> {
+  /** Mua một gói dung lượng: thêm một gói mới (cộng dồn), không lùi hạn gói đang có. Trừ credit miễn phí trước. */
+  async buyStoragePack(userId: number, planId: StoragePlanId): Promise<WalletDto> {
+    const plan = storagePlan(planId);
+    if (!plan) throw new BadRequestException("Gói dung lượng không hợp lệ");
     await this.sql.begin(async (raw) => {
       const tx = raw as unknown as Tx;
       const w = await this.lockWallet(tx, userId);
       const holds = await this.holds(tx, userId);
       const free = Number(w.free_balance);
       const paid = Number(w.paid_balance);
-      if (free + paid - holds.amount < STORAGE_PACK_PRICE) {
-        throw new PaymentRequired(`Không đủ credit để mua gói dung lượng (${STORAGE_PACK_PRICE.toLocaleString("vi-VN")}đ)`, {
-          need: STORAGE_PACK_PRICE,
+      if (free + paid - holds.amount < plan.price) {
+        throw new PaymentRequired(`Không đủ credit để mua gói dung lượng (${plan.price.toLocaleString("vi-VN")}đ)`, {
+          need: plan.price,
           available: Math.max(0, free + paid - holds.amount),
         });
       }
-      const base = StorageService.packActive(w.storage_pack_until) ? w.storage_pack_until! : new Date();
-      const until = addDays(base, STORAGE_PACK_DAYS);
-      const fromFree = Math.min(free, STORAGE_PACK_PRICE);
-      await tx`update wallets set storage_pack_until = ${until} where user_id = ${userId}`;
-      await this.apply(tx, w, { free: -fromFree, paid: -(STORAGE_PACK_PRICE - fromFree) }, "storage", {
+      const now = new Date();
+      const until = addDays(now, plan.days);
+      const fromFree = Math.min(free, plan.price);
+      await this.apply(tx, w, { free: -fromFree, paid: -(plan.price - fromFree) }, "storage", {
         actor: "user",
-        meta: { until: until.toISOString() },
+        meta: { plan: plan.id, bytes: plan.bytes, days: plan.days, until: until.toISOString() },
       });
+      await tx`
+        insert into storage_packs (user_id, plan, bytes, starts_at, expires_at, ledger_id)
+        values (${userId}, ${plan.id}, ${plan.bytes}, ${now}, ${until},
+                (select max(id) from ledger where user_id = ${userId} and kind = 'storage'))`;
     });
     return this.wallet(userId);
   }
@@ -502,8 +500,21 @@ export class BillingService {
     return this.wallet(userId);
   }
 
-  async setPackUntil(userId: number, until: Date | null): Promise<WalletDto> {
-    await this.sql`update wallets set storage_pack_until = ${until} where user_id = ${userId}`;
+  /** Admin cấp một gói (không trừ credit), hạn `days` ngày tính từ bây giờ. */
+  async grantPack(userId: number, planId: StoragePlanId, days: number): Promise<WalletDto> {
+    const plan = storagePlan(planId);
+    if (!plan) throw new BadRequestException("Gói dung lượng không hợp lệ");
+    if (!Number.isSafeInteger(days) || days < 1 || days > 3650) throw new BadRequestException("Số ngày từ 1 đến 3650");
+    const now = new Date();
+    await this.sql`
+      insert into storage_packs (user_id, plan, bytes, starts_at, expires_at, granted)
+      values (${userId}, ${plan.id}, ${plan.bytes}, ${now}, ${addDays(now, days)}, true)`;
+    return this.wallet(userId);
+  }
+
+  /** Admin cho mọi gói còn hạn của người dùng hết hạn ngay (giữ lịch sử, không hoàn credit). */
+  async expirePacks(userId: number): Promise<WalletDto> {
+    await this.sql`update storage_packs set expires_at = now() where user_id = ${userId} and expires_at > now()`;
     return this.wallet(userId);
   }
 

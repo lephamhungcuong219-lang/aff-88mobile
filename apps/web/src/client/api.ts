@@ -21,6 +21,7 @@ import type {
   RunStatus,
   RunStorageDto,
   StepKey,
+  StoragePlanId,
 } from "@media/shared";
 
 export class ApiError extends Error {
@@ -92,7 +93,7 @@ export const api = {
   topup: (code: string) => request<TopupOrderDto>(`/api/billing/topups/${encodeURIComponent(code)}`),
   simulateTopup: (code: string, result: "paid" | "expired") =>
     request<TopupOrderDto>(`/api/billing/topups/${encodeURIComponent(code)}/simulate`, post({ result })),
-  buyStoragePack: () => request<WalletDto>("/api/billing/storage-pack", post()),
+  buyStoragePack: (plan: StoragePlanId) => request<WalletDto>("/api/billing/storage-pack", post({ plan })),
   // ----- Run -----
   params: () => request<ParamsSchema>("/api/params"),
   runs: (q: { status?: RunStatus | ""; limit?: number; offset?: number } = {}) => {

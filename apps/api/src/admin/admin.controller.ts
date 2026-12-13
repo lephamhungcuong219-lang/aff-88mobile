@@ -20,7 +20,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
-import type { RunStatus } from "@media/shared";
+import { storagePlan, type RunStatus, type StoragePlanId } from "@media/shared";
 import { AuthService } from "../auth/auth.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { SettingsService } from "../billing/settings.service.js";
@@ -170,15 +170,20 @@ export class AdminController {
     return wallet;
   }
 
-  /** Gói dung lượng: { days } cộng từ bây giờ, { until } đặt thẳng, { until: null } gỡ gói. Không trừ credit. */
+  /** Gói dung lượng: { plan, days } cấp thêm một gói hạn `days` ngày từ bây giờ; { expire: true } cho mọi gói hết hạn ngay. Không trừ / hoàn credit. */
   @Post("users/:id/storage-pack")
   @HttpCode(200)
   async storagePack(@Param("id", ParseIntPipe) id: number, @Body() raw: unknown, @Req() req: Request) {
     const body = obj(raw);
-    const days = intOrNull(body.days);
-    const until = days !== null ? new Date(Date.now() + days * 86_400_000) : dateOrNull(body.until, "until");
-    const wallet = await this.billing.setPackUntil(id, until);
-    await this.log(req, "storage_pack.set", `user:${id}`, { until: until?.toISOString() ?? null });
+    if (body.expire === true) {
+      const wallet = await this.billing.expirePacks(id);
+      await this.log(req, "storage_pack.expire", `user:${id}`, {});
+      return wallet;
+    }
+    const plan = (typeof body.plan === "string" ? body.plan : "1gb") as StoragePlanId;
+    const days = intOrNull(body.days) ?? storagePlan(plan)?.days ?? 0;
+    const wallet = await this.billing.grantPack(id, plan, days);
+    await this.log(req, "storage_pack.grant", `user:${id}`, { plan, days });
     return wallet;
   }
 

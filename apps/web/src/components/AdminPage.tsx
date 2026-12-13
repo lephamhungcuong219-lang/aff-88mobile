@@ -5,12 +5,12 @@
  * Gọi /api/acmeemca/kratos/* bằng cookie acme_admin (đăng nhập bằng ADMIN_TOKEN). Mọi thao tác ghi vào nhật ký admin.
  */
 import { useCallback, useEffect, useState } from "react";
-import type { AcmeKeyDto, AcmeKeyState, ProfileDto, ProfileSecretKey, RunListDto, RunSummaryDto, TopupOrderDto, TxDto, UserDto, WalletDto } from "@media/shared";
+import type { AcmeKeyDto, AcmeKeyState, ProfileDto, ProfileSecretKey, RunListDto, RunSummaryDto, StoragePlanId, TopupOrderDto, TxDto, UserDto, WalletDto } from "@media/shared";
 import { PROFILE_SECRETS } from "@media/shared";
 import { ApiError, request } from "@/client/api";
 import { refreshAccount } from "@/lib/account";
 import { fileSize } from "@/lib/format";
-import { KEEP_DAYS_PARTS, money } from "@/lib/pricing";
+import { KEEP_DAYS_PARTS, money, STORAGE_PLANS } from "@/lib/pricing";
 
 type Tab = "overview" | "users" | "runs" | "orders" | "keys" | "audit";
 
@@ -26,6 +26,8 @@ interface AdminUserRow extends UserDto {
   free: number;
   runs: number;
   storageUsedBytes: number;
+  /** Tổng dung lượng các gói còn hạn, và hạn muộn nhất. */
+  packBytes: number;
   packUntil: string | null;
 }
 
@@ -329,6 +331,7 @@ function UserDetailView({ run, id, onBack }: { run: Runner; id: number; onBack: 
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [freeUsed, setFreeUsed] = useState("");
+  const [packPlan, setPackPlan] = useState<StoragePlanId>("1gb");
   const [packDays, setPackDays] = useState("30");
   const [createdAt, setCreatedAt] = useState("");
   const [keyValues, setKeyValues] = useState<Record<string, string>>({});
@@ -383,7 +386,19 @@ function UserDetailView({ run, id, onBack }: { run: Runner; id: number; onBack: 
             <tr><td>Tổng đã nạp</td><td>{money(w.toppedUp)}</td></tr>
             <tr><td>Tuần đầu</td><td>{w.inFirstWeek ? `còn ${w.freeVideosLeft}/${w.freeVideosTotal} video, hết ${when(w.firstWeekEndsAt)}` : "đã hết"}</td></tr>
             <tr><td>Dung lượng</td><td>{fileSize(w.storage.usedBytes)} / {fileSize(w.storage.quotaBytes)} · giữ {w.storage.keepDays} ngày</td></tr>
-            <tr><td>Gói dung lượng</td><td>{w.storage.packUntil ? `tới ${when(w.storage.packUntil)}` : "không"}</td></tr>
+            <tr>
+              <td>Gói dung lượng</td>
+              <td>
+                {w.storage.packs.length
+                  ? w.storage.packs.map((p) => (
+                      <div key={p.id}>
+                        {p.plan} · {fileSize(p.bytes)} · tới {when(p.expiresAt)}
+                        {p.granted ? " · admin cấp" : ""}
+                      </div>
+                    ))
+                  : "không"}
+              </td>
+            </tr>
           </tbody>
         </table>
       </section>
@@ -429,12 +444,27 @@ function UserDetailView({ run, id, onBack }: { run: Runner; id: number; onBack: 
           </button>
         </div>
         <div className="adm__row">
-          <input placeholder="Số ngày gói 1GB" value={packDays} onChange={(e) => setPackDays(e.target.value.replace(/\D/g, ""))} />
-          <button type="button" className="btn btn--sm" onClick={() => act(`/users/${id}/storage-pack`, json("POST", { days: Number(packDays) }), "Đã cấp gói (không trừ credit)")}>
+          <select
+            value={packPlan}
+            onChange={(e) => {
+              const plan = STORAGE_PLANS.find((p) => p.id === e.target.value);
+              if (!plan) return;
+              setPackPlan(plan.id);
+              setPackDays(String(plan.days));
+            }}
+          >
+            {STORAGE_PLANS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {fileSize(p.bytes)} / {p.days} ngày
+              </option>
+            ))}
+          </select>
+          <input placeholder="Số ngày" value={packDays} onChange={(e) => setPackDays(e.target.value.replace(/\D/g, ""))} />
+          <button type="button" className="btn btn--sm" onClick={() => act(`/users/${id}/storage-pack`, json("POST", { plan: packPlan, days: Number(packDays) }), "Đã cấp thêm gói (không trừ credit)")}>
             Cấp gói
           </button>
-          <button type="button" className="btn btn--sm" onClick={() => act(`/users/${id}/storage-pack`, json("POST", { until: null }), "Đã gỡ gói")}>
-            Gỡ gói
+          <button type="button" className="btn btn--sm" onClick={() => act(`/users/${id}/storage-pack`, json("POST", { expire: true }), "Đã cho mọi gói hết hạn")}>
+            Cho hết hạn mọi gói
           </button>
         </div>
       </section>

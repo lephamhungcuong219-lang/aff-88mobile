@@ -21,9 +21,23 @@ export const TOPUP_QUICK = [50_000, 100_000, 200_000, 500_000];
 export const BONUS_CAP_BASE = 100_000;
 export const BONUS_RATE = 0.2;
 export const STORAGE_FREE_BYTES = 200 * 1024 * 1024;
-export const STORAGE_PACK_BYTES = 1024 * 1024 * 1024;
-export const STORAGE_PACK_PRICE = 15_000;
-export const STORAGE_PACK_DAYS = 30;
+const GB = 1024 * 1024 * 1024;
+export type StoragePlanId = "1gb" | "3gb" | "8gb";
+export interface StoragePlan {
+  id: StoragePlanId;
+  bytes: number;
+  days: number;
+  price: number;
+}
+/** Các gói dung lượng bán ra. Mua nhiều gói thì dung lượng cộng dồn, mỗi gói hết hạn riêng. */
+export const STORAGE_PLANS: readonly StoragePlan[] = [
+  { id: "1gb", bytes: GB, days: 30, price: 15_000 },
+  { id: "3gb", bytes: 3.5 * GB, days: 90, price: 39_000 },
+  { id: "8gb", bytes: 8 * GB, days: 180, price: 79_000 },
+];
+export function storagePlan(id: unknown): StoragePlan | undefined {
+  return STORAGE_PLANS.find((p) => p.id === id);
+}
 export const KEEP_DAYS_FREE = 7;
 export const KEEP_DAYS_PACK = 30;
 /** File thành phần (mọi thứ trừ video final và log) được giữ tối đa bấy nhiêu ngày sau khi run xong, mọi tài khoản. */
@@ -69,11 +83,27 @@ export interface UserDto {
   impersonated: boolean;
 }
 
+/** Một gói dung lượng đã mua: +bytes trong khoảng [startsAt, expiresAt). Các thẻ cộng dồn, mỗi thẻ hết hạn riêng. */
+export interface StoragePackDto {
+  id: number;
+  plan: StoragePlanId;
+  bytes: number;
+  startsAt: string;
+  expiresAt: string;
+  /** Admin cấp (không trừ credit). */
+  granted: boolean;
+}
+
 export interface StorageDto {
   usedBytes: number;
+  /** 200 MB miễn phí + dung lượng của mọi thẻ còn hạn. */
   quotaBytes: number;
-  packUntil: string | null;
-  /** Số ngày giữ video hiện tại (7, hoặc 30 khi có gói dung lượng). */
+  /** Các thẻ còn hạn, hết hạn sớm nhất trước. */
+  packs: StoragePackDto[];
+  /**
+   * Số ngày giữ của video làm xong lúc này (30 khi có ít nhất một thẻ còn hạn, không thì 7). Hạn xoá của mỗi video
+   * được chốt lúc video làm xong, mua hay hết thẻ sau đó không đổi.
+   */
   keepDays: number;
 }
 

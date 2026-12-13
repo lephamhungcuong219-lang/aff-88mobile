@@ -1,5 +1,5 @@
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
-import { KEEP_DAYS_FREE, KEEP_DAYS_PACK, KEEP_DAYS_PARTS } from "@media/shared";
+import { KEEP_DAYS_FREE, KEEP_DAYS_PARTS } from "@media/shared";
 import { BillingService } from "../billing/billing.service.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { DbService } from "../db/db.service.js";
@@ -30,7 +30,7 @@ export interface SweepResult {
  * - file thành phần (video gốc, clip, file tạm, video trung gian: mọi thứ trừ output/final và logs) của mọi tài khoản
  *   được dọn KEEP_DAYS_PARTS ngày sau khi run cuối của thư mục job xong, như "Dọn dữ liệu" (không chạy tiếp từ giữa
  *   được nữa). Luôn chạy mỗi giờ, không phụ thuộc RETENTION_SWEEP;
- * - thư mục job quá hạn lưu video (7 ngày sau khi xong, 30 ngày khi có gói dung lượng, hoặc hạn admin đặt) bị xoá
+ * - thư mục job quá hạn lưu video (hạn chốt lúc run xong: 7 ngày, 30 ngày nếu lúc đó có gói dung lượng; hoặc hạn admin đặt) bị xoá
  *   hết file, bản ghi run và giao dịch giữ nguyên. Chỉ chạy mỗi giờ khi RETENTION_SWEEP=1.
  * Run cũ không gắn tài khoản không bị đụng. Admin chạy tay được cả hai (kể cả chạy thử).
  */
@@ -127,14 +127,12 @@ export class RetentionService implements OnApplicationBootstrap, OnModuleDestroy
     const parts = await this.sweepParts(dryRun);
     const rows = await this.db.sql<{ job_id: string; ids: string[]; user_id: string; until: Date; bytes: string | null }[]>`
       select r.job_id, array_agg(r.id order by r.id) as ids, max(r.user_id) as user_id, max(r.storage_bytes) as bytes,
-        max(coalesce(r.keep_until, r.finished_at + make_interval(days =>
-          case when w.storage_pack_until > now() then ${KEEP_DAYS_PACK}::int else ${KEEP_DAYS_FREE}::int end))) as until
-      from runs r left join wallets w on w.user_id = r.user_id
+        max(coalesce(r.keep_until, r.finished_at + make_interval(days => ${KEEP_DAYS_FREE}::int))) as until
+      from runs r
       where r.user_id is not null and r.files_deleted_at is null and r.job_id is not null
       group by r.job_id
       having bool_and(r.status not in ('queued', 'running') and r.finished_at is not null)
-        and max(coalesce(r.keep_until, r.finished_at + make_interval(days =>
-          case when w.storage_pack_until > now() then ${KEEP_DAYS_PACK}::int else ${KEEP_DAYS_FREE}::int end))) < now()`;
+        and max(coalesce(r.keep_until, r.finished_at + make_interval(days => ${KEEP_DAYS_FREE}::int))) < now()`;
     const jobs: SweepItem[] = rows.map((r) => ({
       jobId: r.job_id,
       runIds: r.ids.map(Number),

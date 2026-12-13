@@ -237,4 +237,37 @@ export const MIGRATIONS: string[] = [
   `
   alter table runs add column salvage_step text;
   `,
+  // 9: gói dung lượng cộng dồn: mỗi lần mua là một gói (1 GB / 30 ngày, 3,5 GB / 90 ngày, 8 GB / 180 ngày), hết hạn riêng
+  // (thay cho wallets.storage_pack_until chỉ lùi hạn). Hạn xoá video chốt lúc video xong (runs.keep_until): 30 ngày nếu lúc đó có gói còn hạn, không thì 7.
+  `
+  create table storage_packs (
+    id          bigserial primary key,
+    user_id     bigint not null references users(id) on delete cascade,
+    plan        text not null,
+    bytes       bigint not null,
+    starts_at   timestamptz not null,
+    expires_at  timestamptz not null,
+    ledger_id   bigint references ledger(id) on delete set null,
+    granted     boolean not null default false,
+    created_at  timestamptz not null default now()
+  );
+  create index storage_packs_user_idx on storage_packs (user_id, expires_at);
+
+  -- mỗi lần đã mua thành một thẻ 1 GB, 30 ngày tính từ lúc mua
+  insert into storage_packs (user_id, plan, bytes, starts_at, expires_at, ledger_id)
+  select user_id, '1gb', 1073741824, created_at, created_at + interval '30 days', id from ledger where kind = 'storage';
+
+  -- gói admin cấp (không có giao dịch mua) còn hạn: một thẻ tới đúng hạn cũ
+  insert into storage_packs (user_id, plan, bytes, starts_at, expires_at, granted)
+  select w.user_id, '1gb', 1073741824, least(now(), w.storage_pack_until - interval '30 days'), w.storage_pack_until, true
+  from wallets w
+  where w.storage_pack_until > now() and not exists (select 1 from ledger l where l.user_id = w.user_id and l.kind = 'storage');
+
+  -- chốt hạn xoá cho video đã xong mà chưa có hạn đặt tay
+  update runs r set keep_until = r.finished_at + case
+      when exists (select 1 from storage_packs p
+                   where p.user_id = r.user_id and p.starts_at <= r.finished_at and p.expires_at > r.finished_at)
+        then interval '30 days' else interval '7 days' end
+  where r.keep_until is null and r.finished_at is not null;
+  `,
 ];

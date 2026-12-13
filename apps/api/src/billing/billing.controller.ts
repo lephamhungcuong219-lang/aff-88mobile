@@ -1,5 +1,6 @@
 import { Body, Controller, Get, Headers, HttpCode, Inject, Logger, Param, Post, Query, UnauthorizedException, UseGuards, ServiceUnavailableException, ForbiddenException, BadRequestException } from "@nestjs/common";
 import { timingSafeEqual } from "node:crypto";
+import type { StoragePlanId } from "@media/shared";
 import { CurrentUser, UserGuard } from "../auth/auth.guard.js";
 import type { AuthedUser } from "../auth/auth.service.js";
 import { obj } from "../common/http.js";
@@ -46,8 +47,10 @@ export class BillingController {
 
   @Post("storage-pack")
   @HttpCode(200)
-  storagePack(@CurrentUser() user: AuthedUser) {
-    return this.billing.buyStoragePack(user.id);
+  storagePack(@CurrentUser() user: AuthedUser, @Body() raw: unknown) {
+    const plan = obj(raw).plan;
+    // body trống (app cũ): gói 1 GB
+    return this.billing.buyStoragePack(user.id, (plan ?? "1gb") as StoragePlanId);
   }
 }
 

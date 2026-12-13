@@ -3,7 +3,6 @@ import { Injectable } from "@nestjs/common";
 import type { TransactionSql } from "postgres";
 import {
   KEEP_DAYS_FREE,
-  KEEP_DAYS_PACK,
   KEEP_DAYS_PARTS,
   STEPS,
   type KeyMode,
@@ -25,6 +24,7 @@ import {
   isGeminiStep,
   RETRY_LIMITS,
 } from "@media/shared";
+import { defaultKeepUntilSql } from "../billing/storage.service.js";
 import { DbService } from "../db/db.service.js";
 
 interface RunRow {
@@ -59,10 +59,9 @@ interface RunRow {
   charged_free_videos: number;
   refunded_amount: string;
   storage_bytes: string | null;
+  /** Hạn xoá video: chốt lúc run xong (30 ngày nếu lúc đó chủ run có gói dung lượng, không thì 7), hoặc admin đặt tay. */
   keep_until: Date | null;
   files_deleted_at: Date | null;
-  /** Từ bảng wallets (join): gói dung lượng của chủ run, để tính hạn lưu. */
-  storage_pack_until?: Date | null;
 }
 
 interface StepRow {
@@ -212,6 +211,11 @@ export class RunsRepository {
     const values = this.columns(patch, RUN_COLUMNS);
     if (!Object.keys(values).length) return;
     await this.sql`update runs set ${this.sql(values)} where id = ${id}`;
+    // run vừa xong: chốt hạn xoá video ngay (theo gói dung lượng lúc này), mua hay hết gói sau đó không đổi
+    if (patch.finishedAt) {
+      await this.sql`update runs r set keep_until = ${defaultKeepUntilSql(this.sql)}
+        where r.id = ${id} and r.keep_until is null and r.finished_at is not null`;
+    }
   }
 
   async updateStep(id: number, key: StepKey, patch: StepPatch): Promise<void> {
@@ -227,7 +231,7 @@ export class RunsRepository {
 
   async getRow(id: number): Promise<RunRow | null> {
     const [row] = await this.sql<RunRow[]>`
-      select r.*, w.storage_pack_until from runs r left join wallets w on w.user_id = r.user_id where r.id = ${id}`;
+      select r.* from runs r where r.id = ${id}`;
     return row ?? null;
   }
 
@@ -314,7 +318,7 @@ export class RunsRepository {
     else if (options.userId !== undefined) conds.push(this.sql`r.user_id = ${options.userId}`);
     const where = conds.reduce((a, c) => this.sql`${a} and ${c}`);
     const rows = await this.sql<RunRow[]>`
-      select r.*, w.storage_pack_until from runs r left join wallets w on w.user_id = r.user_id
+      select r.* from runs r
       where ${where} order by r.created_at desc limit ${options.limit} offset ${options.offset}`;
     const [count] = await this.sql<{ n: string }[]>`select count(*) as n from runs r where ${where}`;
     return { items: rows.map((r) => this.summary(r)), total: Number(count?.n ?? 0) };
@@ -394,12 +398,12 @@ export class RunsRepository {
     };
   }
 
-  /** Hạn lưu video: đặt tay (admin) hoặc lúc xong + 7 ngày (30 ngày khi chủ run đang có gói dung lượng). */
-  static keptUntil(row: Pick<RunRow, "keep_until" | "finished_at" | "storage_pack_until">): Date | null {
+  /** Hạn lưu video: chốt lúc run xong (xem `defaultKeepUntilSql`) hoặc admin đặt tay; null khi chưa xong. */
+  static keptUntil(row: Pick<RunRow, "keep_until" | "finished_at">): Date | null {
     if (row.keep_until) return row.keep_until;
     if (!row.finished_at) return null;
-    const pack = row.storage_pack_until && row.storage_pack_until.getTime() > Date.now();
-    return new Date(row.finished_at.getTime() + (pack ? KEEP_DAYS_PACK : KEEP_DAYS_FREE) * 86_400_000);
+    // run xong trước khi có cột hạn chốt sẵn (không còn sau migration 9): tính như không có gói
+    return new Date(row.finished_at.getTime() + KEEP_DAYS_FREE * 86_400_000);
   }
 
   /** Hạn giữ file thành phần: lúc xong + KEEP_DAYS_PARTS, mọi tài khoản; null khi chưa xong hoặc đã dọn / xoá. */

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { TopupOrderDto, TxDto } from "@media/shared";
+import type { StoragePlanId, TopupOrderDto, TxDto } from "@media/shared";
 import { api, ApiError } from "@/client/api";
 import { useLocale, useT } from "@/i18n/client";
 import {
@@ -17,7 +17,6 @@ import {
   nextWeeklyReset,
   refreshAccount,
   simulateOrder,
-  storagePackActive,
   useAccount,
   useRequireSignIn,
   type AccountState,
@@ -31,8 +30,8 @@ import {
   PRICE_ACME_KEYS,
   PRICE_OWN_KEYS,
   signedMoney,
-  STORAGE_PACK_DAYS,
-  STORAGE_PACK_PRICE,
+  STORAGE_PLANS,
+  storagePlan,
   TOPUP_MIN,
   TOPUP_QUICK,
   topupBonus,
@@ -84,7 +83,7 @@ export function BillingPage() {
 
   if (!account || !account.wallet) return <Loading />;
 
-  const pack = storagePackActive(account);
+  const packs = account.storagePacks;
   const used = account.wallet.storage.usedBytes;
   const capacity = account.wallet.storage.quotaBytes;
   const pct = Math.min(100, (used / capacity) * 100);
@@ -139,9 +138,19 @@ export function BillingPage() {
           <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
             <i style={{ width: `${pct}%` }} />
           </div>
-          <p>{pack && account.storagePackUntil ? t.billing.storagePack(date(account.storagePackUntil, locale)) : t.billing.storageFree}</p>
+          {packs.length > 0 && (
+            <ul className="storage__packs">
+              {packs.map((p) => (
+                <li key={p.id}>
+                  {t.billing.packRow(t.billing.planName[p.plan] ?? p.plan, fileSize(p.bytes), date(p.expiresAt, locale))}
+                  {p.granted && <span className="badge">{t.billing.packGranted}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <p>{packs.length ? t.billing.storageKeep : t.billing.storageFree}</p>
           <button type="button" className="btn" onClick={() => setStorageOpen(true)}>
-            {t.billing.addStorage(money(STORAGE_PACK_PRICE))}
+            {t.billing.addStorage}
           </button>
         </section>
 
@@ -195,7 +204,10 @@ function TxRow({ tx }: { tx: TxDto }) {
       detail = t.billing.tx.weeklyDetail(when, money(WEEKLY_FREE_CREDIT));
       break;
     case "storage":
-      title = t.billing.tx.storage;
+      title = t.billing.tx.storage(
+        t.billing.planName[(m.plan as StoragePlanId | undefined) ?? "1gb"] ?? String(m.plan),
+        fileSize(typeof m.bytes === "number" ? m.bytes : (storagePlan(m.plan)?.bytes ?? 0)),
+      );
       detail = t.billing.tx.storageDetail(when, m.until ? date(m.until, locale) : "—");
       break;
     case "refund":
@@ -223,28 +235,59 @@ function TxRow({ tx }: { tx: TxDto }) {
 function StorageDialog({ account, onClose }: { account: AccountState; onClose: () => void }) {
   const t = useT();
   const locale = useLocale();
+  const [planId, setPlanId] = useState<StoragePlanId>(STORAGE_PLANS[0]!.id);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const plan = storagePlan(planId) ?? STORAGE_PLANS[0]!;
   const bal = balance(account);
   const usable = available(account);
-  const base = account.storagePackUntil && Date.parse(account.storagePackUntil) > Date.now() ? Date.parse(account.storagePackUntil) : Date.now();
-  const until = new Date(base + STORAGE_PACK_DAYS * 86_400_000).toISOString();
-  const enough = usable >= STORAGE_PACK_PRICE;
+  const quota = account.wallet?.storage.quotaBytes ?? 0;
+  const until = new Date(Date.now() + plan.days * 86_400_000).toISOString();
+  const enough = usable >= plan.price;
   return (
     <Dialog onClose={onClose} size="sm" labelledBy="storage-title">
       <h2 className="dialog__title" id="storage-title">
         {t.billing.storageDialog.title}
       </h2>
       <p className="dialog__body">{t.billing.storageDialog.body}</p>
+      <div role="radiogroup" aria-label={t.billing.storageDialog.plans} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        {STORAGE_PLANS.map((p) => {
+          const on = p.id === planId;
+          const perGbMonth = p.price / (p.bytes / 1024 ** 3) / (p.days / 30);
+          return (
+            <button
+              key={p.id}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              className={`method${on ? " is-selected" : ""}`}
+              onClick={() => {
+                setPlanId(p.id);
+                setError(null);
+              }}
+            >
+              <span className="method__text">
+                <b>{t.billing.storageDialog.plan(t.billing.planName[p.id], fileSize(p.bytes), p.days)}</b>
+                <span>
+                  {money(p.price)} · {t.billing.storageDialog.planNote(money(Math.round(perGbMonth / 100) * 100))}
+                </span>
+              </span>
+              <span className="radio" style={on ? { border: "5px solid var(--action-primary)" } : undefined} />
+            </button>
+          );
+        })}
+      </div>
       <div className="kv">
         <div className="kv__row">
-          {t.billing.storageDialog.price}
-          <span className="kv__value">{t.billing.storageDialog.priceValue(money(STORAGE_PACK_PRICE))}</span>
+          {t.billing.storageDialog.capacity}
+          <span className="kv__value">
+            {fileSize(quota)} → {fileSize(quota + plan.bytes)}
+          </span>
         </div>
         <div className="kv__row">
           {t.billing.storageDialog.paidFrom}
           <span className="kv__value">
-            {money(bal)} → {money(bal - STORAGE_PACK_PRICE)}
+            {money(bal)} → {money(bal - plan.price)}
           </span>
         </div>
         <div className="kv__row">
@@ -255,7 +298,7 @@ function StorageDialog({ account, onClose }: { account: AccountState; onClose: (
       <p className="help">{t.billing.storageDialog.note}</p>
       {(!enough || error) && (
         <div className="callout callout--danger">
-          <span>{error ?? t.billing.storageDialog.notEnough(money(STORAGE_PACK_PRICE))}</span>
+          <span>{error ?? t.billing.storageDialog.notEnough(money(plan.price))}</span>
           <Link href="/billing/topup" className="link">
             {t.billing.topUp} →
           </Link>
@@ -271,7 +314,7 @@ function StorageDialog({ account, onClose }: { account: AccountState; onClose: (
           disabled={!enough || busy}
           onClick={() => {
             setBusy(true);
-            buyStoragePack()
+            buyStoragePack(plan.id)
               .then(onClose)
               .catch((e) => {
                 setError(e instanceof ApiError ? e.message : String(e));
@@ -279,7 +322,7 @@ function StorageDialog({ account, onClose }: { account: AccountState; onClose: (
               });
           }}
         >
-          {t.billing.storageDialog.pay(money(STORAGE_PACK_PRICE))}
+          {t.billing.storageDialog.pay(money(plan.price))}
         </button>
       </div>
     </Dialog>

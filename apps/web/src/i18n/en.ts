@@ -1,4 +1,4 @@
-import type { ErrorParams } from "@media/shared";
+import type { ErrorParams, StoragePlanId } from "@media/shared";
 
 /** Mô tả một mã lỗi: chuỗi cố định, hoặc hàm điền tham số đi kèm (ErrorParams). */
 type ErrorPart = string | ((p: ErrorParams) => string);
@@ -587,9 +587,12 @@ const en = {
     freeEnded: "Your first week has ended",
     storage: "Storage",
     storageUsed: (used: string, total: string) => `${used} of ${total}`,
-    storageFree: "Free plan: 200 MB, each video is kept for 7 days. Add 1 GB to keep videos for 30 days.",
-    storagePack: (until: string) => `1 GB pack active until ${until}. Videos are kept for 30 days.`,
-    addStorage: (price: string) => `Add 1 GB · ${price} / 30 days`,
+    storageFree: "200 MB free, videos are kept for 7 days. Buy a storage pack for more space and 30-day video storage.",
+    storageKeep: "Videos finished while you have a pack are kept for 30 days; videos finished without one are kept for 7 days.",
+    planName: { "1gb": "Fling", "3gb": "Going steady", "8gb": "Committed" } as Record<StoragePlanId, string>,
+    packRow: (name: string, size: string, until: string) => `${name} pack · ${size} · ends ${until}`,
+    packGranted: "gift",
+    addStorage: "Buy more storage",
     transactions: "Transactions",
     noTransactions: "No transactions yet.",
     tx: {
@@ -603,19 +606,21 @@ const en = {
       notCharged: (when: string) => `${when} · not charged`,
       weekly: "Weekly free credit",
       weeklyDetail: (when: string, v: string) => `${when} · resets to ${v}`,
-      storage: "Storage pack +1 GB",
+      storage: (name: string, size: string) => `${name} pack · +${size}`,
       storageDetail: (when: string, until: string) => `${when} · active until ${until}`,
       refund: (id: number) => `Refund · Run #${id}`,
       adjust: "Credit adjustment",
     },
     storageDialog: {
-      title: "Add 1 GB storage",
-      body: "Your storage goes from 200 MB to 1.2 GB for 30 days, and videos are kept for 30 days instead of 7. The pack does not renew automatically.",
-      price: "Price",
-      priceValue: (p: string) => `${p} / 30 days`,
+      title: "Buy more storage",
+      body: "Each pack adds space for as long as it lasts. Packs stack: buy several and their space adds up; when one ends, only its own space is removed.",
+      plans: "Choose a pack",
+      plan: (name: string, size: string, days: number) => `${name} · ${size} · ${days} days`,
+      planNote: (perGbMonth: string) => `≈ ${perGbMonth} / GB / month`,
+      capacity: "Storage",
       paidFrom: "Paid from credit",
-      activeUntil: "Active until",
-      note: "When the pack ends and you use more than 200 MB, we remind you 3 days before and give you 7 more days to download or renew. After that, the oldest videos are deleted first.",
+      activeUntil: "Pack ends",
+      note: "Packs do not renew. If a pack ends while you use more than the space left, no video is deleted because of it: you just can't make new videos until you delete some or buy another pack. Each video is still deleted on the date set when it finished.",
       pay: (p: string) => `Pay ${p}`,
       notEnough: (p: string) => `You need ${p} of credit. Top up first.`,
     },

@@ -3173,6 +3173,23 @@ a.table__row:hover {
   color: var(--text-tertiary);
 }
 
+.storage__packs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.storage__packs li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .tx {
   display: flex;
   flex-direction: column;

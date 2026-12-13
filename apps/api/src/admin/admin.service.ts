@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from "@nestjs/comm
 import { AuthService, type SessionRow, type UserRow } from "../auth/auth.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { SettingsService } from "../billing/settings.service.js";
-import { StorageService } from "../billing/storage.service.js";
+import { StorageService, defaultKeepUntilSql } from "../billing/storage.service.js";
 import { DbService } from "../db/db.service.js";
 import { ProfilesService } from "../profiles/profiles.service.js";
 import { RunsRepository } from "../runs/runs.repository.js";
@@ -62,10 +62,14 @@ export class AdminService {
     const where = term
       ? this.sql`(u.name ilike ${"%" + term + "%"} or u.email ilike ${"%" + term + "%"} or u.phone ilike ${"%" + term + "%"} or u.id::text = ${term})`
       : this.sql`true`;
-    const rows = await this.sql<(UserRow & { paid_balance: string | null; free_balance: string | null; runs: string; storage_pack_until: Date | null })[]>`
-      select u.*, w.paid_balance, w.free_balance, w.storage_pack_until,
+    const rows = await this.sql<(UserRow & { paid_balance: string | null; free_balance: string | null; runs: string; pack_bytes: string | null; pack_until: Date | null })[]>`
+      select u.*, w.paid_balance, w.free_balance, p.pack_bytes, p.pack_until,
         (select count(*) from runs r where r.user_id = u.id) as runs
       from users u left join wallets w on w.user_id = u.id
+      left join lateral (
+        select sum(bytes) as pack_bytes, max(expires_at) as pack_until from storage_packs
+        where user_id = u.id and starts_at <= now() and expires_at > now()
+      ) p on true
       where ${where} order by u.created_at desc limit ${q.limit} offset ${q.offset}`;
     const [count] = await this.sql<{ n: string }[]>`select count(*) as n from users u where ${where}`;
     const items = [];
@@ -78,7 +82,8 @@ export class AdminService {
         free: Number(r.free_balance ?? 0),
         runs: Number(r.runs),
         storageUsedBytes: await this.storage.usedBytes(Number(r.id)),
-        packUntil: iso(r.storage_pack_until),
+        packBytes: Number(r.pack_bytes ?? 0),
+        packUntil: iso(r.pack_until),
       });
     }
     return { items, total: Number(count?.n ?? 0) };
@@ -187,6 +192,8 @@ export class AdminService {
   async setKeepUntil(runId: number, until: Date | null): Promise<void> {
     const [row] = await this.sql<{ job_id: string | null }[]>`select job_id from runs where id = ${runId}`;
     if (!row) throw new NotFoundException(`Không tìm thấy run ${runId}`);
-    await this.sql`update runs set keep_until = ${until} where job_id = ${row.job_id}`;
+    if (until) await this.sql`update runs set keep_until = ${until} where job_id = ${row.job_id}`;
+    // bỏ hạn đặt tay: về hạn chốt lúc mỗi run xong (7 / 30 ngày theo gói dung lượng lúc đó)
+    else await this.sql`update runs r set keep_until = case when r.finished_at is null then null else ${defaultKeepUntilSql(this.sql)} end where r.job_id = ${row.job_id}`;
   }
 }

@@ -104,13 +104,15 @@ Mỗi tài khoản mới có 200MB lưu trữ miễn phí với hạn 7 ngày m�
 - Nâng trần dần theo từng tháng, dựa trên chi phí thực tế và lượng người dùng thu thập được.
 - Ước tính để đối chiếu: một tài khoản mới dùng hết quyền lợi tốn khoảng 19.000đ AI tuần đầu (~17 video), sau đó khoảng 33.000đ mỗi tháng nếu dùng hết credit miễn phí bằng key của Acme (~7 video/tuần). Trần 500.000đ tương đương khoảng 450 video, hay khoảng 25 tài khoản mới dùng hết tuần đầu.
 
-**Mua thêm dung lượng:** bán theo GB, theo gói 30 ngày; dung lượng trả phí kèm hạn lưu 30 ngày để gói có lý do tồn tại. MVP chỉ bán một gói (chốt 04/12):
+**Mua thêm dung lượng:** bán theo gói, mỗi gói cộng thêm dung lượng trong thời hạn của gói (chốt 13/12). Mua nhiều gói thì dung lượng cộng dồn, mỗi gói hết hạn riêng và chỉ trừ đúng dung lượng của gói đó:
 
-| Gói | Giá | Hạn lưu |
-| --- | --- | --- |
-| +1GB | 15.000đ / 30 ngày | 30 ngày |
+| Gói | Dung lượng | Thời hạn | Giá |
+| --- | --- | --- | --- |
+| Chóng phai | +1GB | 30 ngày | 15.000đ |
+| Mặn nồng | +3,5GB | 90 ngày | 39.000đ |
+| Gắn bó | +8GB | 180 ngày | 79.000đ |
 
-Gói +5GB (49.000đ) và +20GB (149.000đ) để sau, khi có dữ liệu về dung lượng người dùng thực sự cần.
+Hạn lưu video được chốt lúc video làm xong: 30 ngày nếu lúc đó còn ít nhất một gói, 7 ngày nếu không. Mua hay hết gói sau đó không đổi hạn đã chốt. Gói hết hạn mà dung lượng đang dùng vượt mức còn lại: không xoá video vì lý do đó, chỉ chặn tạo video mới cho tới khi người dùng xoá bớt hoặc mua thêm gói.
 
 **File thành phần (chốt 12/12):** mọi thứ của một run ngoài video final và log (video gốc, clip từng cảnh, file tạm, video
 trung gian) chỉ được giữ tối đa **7 ngày** sau khi run xong, áp dụng cho mọi tài khoản, kể cả khi có gói dung lượng hay
@@ -201,8 +203,8 @@ Chưa đặt ngưỡng, nhưng ghi nhận từ ngày đầu để không mất d
 
 **2. Dung lượng mua thêm: bán theo GB, gói 30 ngày, kèm hạn lưu 30 ngày.**
 
-- Giá: +1GB 15.000đ, +5GB 49.000đ, +20GB 149.000đ (mỗi 30 ngày). MVP chỉ bán gói +1GB (chốt 04/12).
-- Gói hết hạn mà video vượt 200MB miễn phí: thông báo trước 3 ngày, cho thêm 7 ngày để tải về hoặc gia hạn, sau đó xoá từ video cũ nhất.
+- Giá (chốt 13/12, thay cho giá 04/12): Chóng phai +1GB / 30 ngày 15.000đ, Mặn nồng +3,5GB / 90 ngày 39.000đ, Gắn bó +8GB / 180 ngày 79.000đ. Các gói cộng dồn, mỗi gói hết hạn riêng.
+- Hạn lưu chốt theo từng video lúc làm xong (30 ngày khi còn gói, 7 ngày khi không). Gói hết hạn mà dùng vượt dung lượng còn lại: không xoá video, chỉ chặn tạo video mới cho tới khi xoá bớt hoặc mua thêm gói.
 
 **3. Payment package: thưởng tăng dần theo mệnh giá, gói lớn kèm dung lượng.**
 
