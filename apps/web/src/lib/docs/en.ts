@@ -581,4 +581,151 @@ export const docsEn: DocPage[] = [
       },
     ],
   },
+  {
+    slug: "disclaimer",
+    group: "help",
+    nav: "Disclaimer",
+    title: "Disclaimer",
+    lead: "What Acme does, what it does not do, and your responsibility for every video you download and post. By creating an account, running, downloading or posting any video made with Acme, you confirm that you have read, understood and agreed to everything on this page.",
+    sections: [
+      {
+        id: "content",
+        eyebrow: "CONTENT",
+        title: "Acme is the tool, you are the publisher",
+        toc: "Content responsibility",
+        blocks: [
+          {
+            kind: "p",
+            text: "Acme is a tool that helps you edit videos. Acme does not pick source videos, does not review finished videos and does not post videos for you. Every Douyin video you paste, every process setting you choose, every video you download and every place you post it is your own decision.",
+          },
+          {
+            kind: "p",
+            text: "You are fully responsible for the usage rights and copyright of the content you add, edit and post, including images, sound, trademarks and products shown in the original video. Acme bears no legal responsibility for any copyright issue arising from that content.",
+          },
+        ],
+      },
+      {
+        id: "overlap-warnings",
+        eyebrow: "OVERLAP WARNINGS",
+        title: "What Acme warns you about",
+        toc: "Overlap warnings",
+        blocks: [
+          {
+            kind: "p",
+            text: "After each run, Acme measures the longest overlap of every finished video and compares it with two limits you set in Process settings (3 seconds each by default). A video over either limit is a violating video and is flagged on the run's Videos page.",
+          },
+          {
+            kind: "table",
+            cols: 3,
+            rows: [
+              ["Overlap", "What is measured", "How it is flagged"],
+              [
+                "Same as the original",
+                "The longest run of consecutive scenes kept in the same order as in the original video. Compared with \"Maximum matching segment duration\".",
+                "The seconds on the \"With the original video\" line turn red.",
+              ],
+              [
+                "Shared with another video",
+                "The longest run of identical scenes, in the same order, shared by this video and each other video of the same run. Compared with \"Maximum continuous overlapping segment\".",
+                "The button of the overlapping video (Video 2, Video 3…) turns red.",
+              ],
+            ],
+          },
+          {
+            kind: "note",
+            title: "Warnings are an aid only",
+            text: "The limits are set by you, not published by TikTok, Facebook, YouTube or any other platform. A video with no warning is not guaranteed safe, is not cleared for posting and may still be acted on by a platform. Acme does not measure, predict or vouch for any platform's duplicate-content detection.",
+          },
+        ],
+      },
+      {
+        id: "first-warning",
+        eyebrow: "FIRST TIME",
+        title: "Your first warning: a required guide",
+        toc: "First warning",
+        blocks: [
+          {
+            kind: "p",
+            text: "The first time your account meets each kind of warning above, Acme shows a guided popover pointing at the red mark, explaining which limit the video breaks and by how many seconds. While the guide is open the whole page is locked: you cannot close it with Esc, cannot click outside it and cannot do anything else until you press \"Next\" or \"I understand\".",
+          },
+          {
+            kind: "p",
+            text: "By pressing \"Next\" or \"I understand\", you confirm that you have received the warning, read all of it, and understood which video breaks which limit and the risk of posting it. Acme records this confirmation on your account and never shows that guide again, on any device.",
+          },
+          {
+            kind: "p",
+            text: "Receiving, reading, understanding, remembering and acting on the warning is your responsibility. Clicking through the guide without reading it, reading it without understanding it, forgetting it, or letting someone else confirm it on your account all count as having received and understood the warning.",
+          },
+          {
+            kind: "note",
+            title: "Leaving while the guide is open",
+            text: "If you close the tab, quit the browser, reload the page, go to another page, shut down your device or lose your connection while the guide is open, whether on purpose or by accident, Acme treats you as having received, understood and agreed to every warning in that guide, including steps you have not reached, whether or not you read them. The guide may show again the next time you open the Videos page until you confirm it, but that is only a reminder and does not delay the moment you are treated as having received the warning. Acme bears no legal responsibility for anything arising from leaving the page while the guide is open.",
+          },
+        ],
+      },
+      {
+        id: "later-warnings",
+        eyebrow: "AFTER THAT",
+        title: "After that: red marks only",
+        toc: "Later warnings",
+        blocks: [
+          {
+            kind: "p",
+            text: "Once you have confirmed a guide, Acme does not show it again for that kind of warning. From then on, violating videos are flagged only in red, on the seconds or on the overlapping video's button. That red mark is a complete warning, with the same weight as the guide you confirmed the first time.",
+          },
+          {
+            kind: "p",
+            text: "Acme sends no email, message or reminder, does not stop you downloading and does not stop you posting a violating video. Checking each video's warnings before downloading and posting is your responsibility, on every run.",
+          },
+        ],
+      },
+      {
+        id: "no-liability",
+        eyebrow: "NO LIABILITY",
+        title: "What Acme is not responsible for",
+        toc: "Scope",
+        blocks: [
+          {
+            kind: "p",
+            text: "Acme bears no legal responsibility and pays no compensation for any consequence of posting a video that was flagged, whether the first time (with the required guide) or later (red marks only), in all of the following cases:",
+          },
+          {
+            kind: "steps",
+            items: [
+              { title: "Missing the warning", text: "You did not open the Videos page, did not notice the red mark, or clicked through the guide without reading it." },
+              { title: "Posting anyway", text: "You received the warning and knew the video breaks a limit, but still posted, reposted or shared it." },
+              { title: "Raising the limits", text: "You set a limit above the default, set it to 0 (no limit), or reran with other settings so the video is no longer red." },
+              { title: "Editing after download", text: "You cut, joined or edited the video with another tool after downloading it from Acme." },
+            ],
+          },
+          {
+            kind: "p",
+            text: "These consequences include, but are not limited to: videos removed, hidden, limited in reach or marked as unoriginal content; a TikTok account, or an account on any platform, warned, given a copyright strike, demonetised, losing live or shop features, suspended, permanently banned or deleted; lost views, followers, revenue, affiliate commission or orders; complaints, compensation claims or lawsuits from the owner of the original content, a brand or any third party; and every related cost, fine or legal fee.",
+          },
+          {
+            kind: "note",
+            title: "Example",
+            text: "Video 1 keeps a 4.25 s passage of the original video and the limit is 3 s. The first time, Acme shows the required guide and you press \"I understand\". On later runs, similar videos only have red seconds. If you still post those videos to TikTok and your TikTok account is banned for reposting duplicate content, the whole loss is yours. Acme bears no legal responsibility, pays no compensation and does not deal with TikTok on your behalf.",
+          },
+        ],
+      },
+      {
+        id: "your-duties",
+        eyebrow: "BEFORE YOU POST",
+        title: "What you must do before posting",
+        toc: "Before you post",
+        blocks: [
+          {
+            kind: "steps",
+            items: [
+              { title: "Open the run's Videos page", text: "Check every video, not just the first. Each video has its own warnings." },
+              { title: "Check \"Longest overlap\"", text: "Do not post a video with red seconds on the \"With the original video\" line or a red video button on the \"With other videos\" line." },
+              { title: "Check the AI-written voice-over", text: "Compare figures, prices and product names with the real information before posting." },
+              { title: "Read the platform's rules", text: "Learn and follow the rules on unoriginal content, reposting and copyright of the platform you post to. These rules can change at any time without notice to Acme." },
+            ],
+          },
+        ],
+      },
+    ],
+  },
 ];

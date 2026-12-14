@@ -207,6 +207,7 @@ const en = {
     chargedTitle: "How you’re charged",
     chargedBody: (own: string, acme: string) =>
       `You pay only when a run finishes and produces videos: ${own} per video with your keys, ${acme} with Acme’s keys. Failed or cancelled runs are free.`,
+    disclaimerLink: "Read the full disclaimer, including overlap warnings",
     agree: "I understand and agree. Don’t show this again.",
     run: "Agree and run",
   },
@@ -462,6 +463,15 @@ const en = {
     checkBefore: "Check numbers and product names before posting.",
     reviewOk: "The report has no warnings for this video.",
     reviewWarn: (w: string) => `Needs review: ${w}`,
+    guideStep: (i: number, n: number) => `${i}/${n}`,
+    guideNext: "Next",
+    guideDone: "I understand",
+    guideSourceTitle: "Too much of the original video",
+    guideSourceBody: (s: string, limit: string) =>
+      `This video keeps an unbroken ${s} s passage of the original video, over the ${limit} s limit you set in "Maximum matching segment duration". The red seconds mark what to review: long passages copied from the original are easily flagged as duplicate content.`,
+    guideVideosTitle: "Too much in common with another video",
+    guideVideosBody: (videos: string, limit: string) =>
+      `This video shares a run of identical scenes with ${videos}, longer than the ${limit} s limit you set in "Maximum continuous overlapping segment". The red video button is the overlapping video: open it to compare before posting both.`,
     noVideos: "This run has no finished videos.",
     filesDeleted: "The videos of this run were deleted (storage period ended, or removed by an admin). Re-run it to make them again.",
     notReady: "Videos are not ready yet.",
@@ -533,6 +543,7 @@ const en = {
     disclaimerTitle: "Content disclaimer",
     disclaimer:
       "Acme is a tool that helps you edit videos. You are fully responsible for the rights and copyright of the content you add, edit and publish. Acme is not legally responsible for any copyright issue arising from that content.",
+    disclaimerLink: "Read the full disclaimer",
     agree: "I agree to the Terms of Service, the Privacy Policy and the content disclaimer above.",
     agreeError: "Please agree to the terms and the content disclaimer to create your account.",
     haveAccount: "Already have an account?",

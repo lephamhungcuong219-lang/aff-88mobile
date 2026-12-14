@@ -192,6 +192,7 @@ const vi: Dict = {
     chargedTitle: "Cách tính phí",
     chargedBody: (own: string, acme: string) =>
       `Bạn chỉ trả tiền khi lần chạy hoàn tất và tạo ra video: ${own} mỗi video với key của bạn, ${acme} với key của Acme. Lần chạy lỗi hoặc bị huỷ không mất phí.`,
+    disclaimerLink: "Đọc đầy đủ miễn trừ trách nhiệm, gồm cả cảnh báo trùng lặp",
     agree: "Tôi đã hiểu và đồng ý. Không hiện lại thông báo này.",
     run: "Đồng ý và chạy",
   },
@@ -442,6 +443,15 @@ const vi: Dict = {
     checkBefore: "Kiểm tra số liệu và tên sản phẩm trước khi đăng.",
     reviewOk: "Báo cáo không có cảnh báo cho video này.",
     reviewWarn: (w: string) => `Cần xem lại: ${w}`,
+    guideStep: (i: number, n: number) => `${i}/${n}`,
+    guideNext: "Tiếp",
+    guideDone: "Tôi đã hiểu",
+    guideSourceTitle: "Đoạn giống video gốc quá dài",
+    guideSourceBody: (s: string, limit: string) =>
+      `Video này giữ nguyên một đoạn liền mạch của video gốc dài ${s} giây, vượt mức tối đa ${limit} giây bạn đặt ở cài đặt "Đoạn giống video gốc: tối đa". Số giây tô đỏ là chỗ cần xem lại: đoạn giống gốc quá dài dễ bị nền tảng coi là nội dung trùng lặp.`,
+    guideVideosTitle: "Trùng quá nhiều với video khác",
+    guideVideosBody: (videos: string, limit: string) =>
+      `Video này có đoạn cảnh liên tiếp giống hệt ${videos}, dài hơn mức tối đa ${limit} giây bạn đặt ở cài đặt "Đoạn trùng liên tục dài tối đa". Nút video tô đỏ là video bị trùng: bấm vào để mở và so sánh trước khi đăng cả hai.`,
     noVideos: "Lần chạy này không có video hoàn tất.",
     filesDeleted: "Video của lần chạy này đã bị xoá (hết hạn lưu hoặc admin đã xoá). Chạy lại để tạo lại video.",
     notReady: "Video chưa sẵn sàng.",
@@ -513,6 +523,7 @@ const vi: Dict = {
     disclaimerTitle: "Miễn trừ trách nhiệm nội dung",
     disclaimer:
       "Acme là công cụ hỗ trợ chỉnh sửa video. Bạn hoàn toàn chịu trách nhiệm về quyền và bản quyền của nội dung bạn thêm, chỉnh sửa và đăng tải. Acme không chịu trách nhiệm pháp lý về bất kỳ vấn đề bản quyền nào phát sinh từ nội dung đó.",
+    disclaimerLink: "Đọc đầy đủ miễn trừ trách nhiệm",
     agree: "Tôi đồng ý với Điều khoản dịch vụ, Chính sách quyền riêng tư và miễn trừ trách nhiệm nội dung ở trên.",
     agreeError: "Vui lòng đồng ý với điều khoản và miễn trừ trách nhiệm nội dung để tạo tài khoản.",
     haveAccount: "Đã có tài khoản?",

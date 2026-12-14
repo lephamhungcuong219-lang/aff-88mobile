@@ -1,14 +1,15 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import { PARAMS, type FinalVideoDto, type RunDetailDto, type RunStorageDto } from "@media/shared";
+import { useEffect, useRef, useState } from "react";
+import { PARAMS, type FinalVideoDto, type GuideKey, type RunDetailDto, type RunStorageDto } from "@media/shared";
 import { api, ApiError } from "@/client/api";
 import { useRunData } from "@/client/run-data";
 import { useLocale, useT } from "@/i18n/client";
-import { priceFor, storagePackActive, useAccount, useRequireSignIn } from "@/lib/account";
+import { markGuideSeen, priceFor, storagePackActive, useAccount, useRequireSignIn } from "@/lib/account";
 import { date, fileSize } from "@/lib/format";
 import { KEEP_DAYS_FREE, KEEP_DAYS_PACK, money } from "@/lib/pricing";
+import { GuideTour, type GuideStep } from "./GuideTour";
 import { ReviewOkIcon, ReviewWarnIcon } from "./icons";
 import { enumLabel, labelFor } from "./ProcessSettings";
 import { RunTabs } from "./RunTabs";
@@ -39,6 +40,19 @@ export function ResultsPage() {
   useEffect(() => {
     if (window.location.hash === "#settings") setTab("settings");
   }, []);
+
+  // Mở trang mà còn hướng dẫn chưa xác nhận ở một video khác video đang chọn: chuyển sang video đó để hướng dẫn hiện
+  // ngay (mặc định trang mở Video 1, vi phạm ở Video 3 thì người dùng có thể không bao giờ bấm tới). Chỉ một lần mỗi
+  // lần mở trang, sau đó người dùng tự chọn video.
+  const autoPicked = useRef(false);
+  const guidesSeen = account?.user ? (account.user.guidesSeen ?? []) : undefined;
+  useEffect(() => {
+    if (autoPicked.current || !run || !data || !guidesSeen || data.videos.length === 0) return;
+    autoPicked.current = true;
+    const limits = runLimits(run);
+    const pending = data.videos.map((v) => pendingGuides(v, limits, guidesSeen).length > 0);
+    if (!pending[current] && pending.includes(true)) setCurrent(pending.indexOf(true));
+  }, [run, data, guidesSeen, current]);
   // giữ URL khớp tab đang xem: tải lại trang / bấm Back từ tab Tiến độ thì về đúng tab
   const pickTab = (next: Tab) => {
     setTab(next);
@@ -74,6 +88,40 @@ export function ResultsPage() {
   const charged = (billing?.charged ?? 0) - (billing?.refunded ?? 0);
   const video = videos[Math.min(current, Math.max(0, videos.length - 1))];
   const overlaps = readOverlaps(video);
+  const { sourceLimit, sharedLimit } = runLimits(run);
+  // Đoạn trùng với video gốc quá mức: tô đỏ số giây thay cho dòng cảnh báo chữ. Chưa có tham số của run (mới có tóm
+  // tắt) thì dựa vào cảnh báo trong báo cáo.
+  const sourceOver =
+    overlaps.source !== null &&
+    (sourceLimit !== null ? overLimit(overlaps.source, sourceLimit) : !run && !!video?.warnings.some(isSourceWarning));
+  const othersOver = overlaps.others.filter((o) => overLimit(o.seconds, sharedLimit));
+  // cảnh báo đoạn trùng với video gốc đã hiện bằng số giây đỏ: không nhắc lại bằng chữ
+  const textWarnings = (video?.warnings ?? []).filter((w) => overlaps.source === null || !isSourceWarning(w));
+  // API cũ chưa có guidesSeen: coi như chưa xem hướng dẫn nào
+  const pending = run && guidesSeen && video ? pendingGuides(video, { sourceLimit, sharedLimit }, guidesSeen) : [];
+  const guides: GuideStep[] = [];
+  if (tab === "videos") {
+    const num = (s: number, digits = 2) => s.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+    if (pending.includes("overlap-source") && sourceLimit !== null) {
+      guides.push({
+        key: "overlap-source",
+        anchor: "overlap-source",
+        title: t.results.guideSourceTitle,
+        body: t.results.guideSourceBody(num(overlaps.source ?? 0), sourceLimit.toLocaleString(locale)),
+      });
+    }
+    if (pending.includes("overlap-videos") && sharedLimit !== null) {
+      guides.push({
+        key: "overlap-videos",
+        anchor: "overlap-videos",
+        title: t.results.guideVideosTitle,
+        body: t.results.guideVideosBody(
+          othersOver.map((o) => t.results.overlapVideo(o.index)).join(", "),
+          sharedLimit.toLocaleString(locale),
+        ),
+      });
+    }
+  }
 
   const downloadAll = () => {
     // Chưa có endpoint zip: tải lần lượt từng file
@@ -252,9 +300,10 @@ export function ResultsPage() {
               {(overlaps.source !== null || overlaps.others.length > 0) && (
                 <Overlaps
                   source={overlaps.source}
+                  sourceOver={sourceOver}
                   others={overlaps.others}
-                  sourceLimit={limitParam(run?.params.REORDER_SOURCE_RUN_MAX_S)}
-                  sharedLimit={limitParam(run?.params.REORDER_MAX_SHARED_RUN_S)}
+                  sourceLimit={sourceLimit}
+                  sharedLimit={sharedLimit}
                   onPick={(index) => {
                     const at = videos.findIndex((v) => v.index === index);
                     if (at >= 0) setCurrent(at);
@@ -271,12 +320,12 @@ export function ResultsPage() {
                   <span className="stat__note">{t.results.checkBefore}</span>
                 </div>
               )}
-              {video.warnings.length > 0 ? (
+              {textWarnings.length > 0 ? (
                 <div className="review review--warn">
                   <ReviewWarnIcon />
-                  <span>{t.results.reviewWarn(video.warnings.join(" · "))}</span>
+                  <span>{t.results.reviewWarn(textWarnings.join(" · "))}</span>
                 </div>
-              ) : data.report ? (
+              ) : data.report && video.warnings.length === 0 ? (
                 <div className="review review--ok">
                   <ReviewOkIcon />
                   <span>{t.results.reviewOk}</span>
@@ -286,6 +335,8 @@ export function ResultsPage() {
           </section>
         )}
       </div>
+
+      {guides.length > 0 && <GuideTour steps={guides} onDone={(key) => void markGuideSeen(key).catch(() => undefined)} />}
 
       {cleaning && run && (
         <CleanDialog
@@ -309,6 +360,33 @@ function shortDuration(text: string | null): string {
   return `${first?.trim()}  ·  `;
 }
 
+/** Cảnh báo "Đoạn giống hệt video gốc dài X giây ở …, quá mức cho phép …" của final_report.py (luôn tiếng Việt). */
+function isSourceWarning(w: string): boolean {
+  return w.startsWith("Đoạn giống hệt video gốc");
+}
+
+function overLimit(s: number, limit: number | null): boolean {
+  return limit !== null && s > limit + 1e-6;
+}
+
+type Limits = { sourceLimit: number | null; sharedLimit: number | null };
+
+function runLimits(run: RunDetailDto | null | undefined): Limits {
+  return {
+    sourceLimit: limitParam(run?.params.REORDER_SOURCE_RUN_MAX_S),
+    sharedLimit: limitParam(run?.params.REORDER_MAX_SHARED_RUN_S),
+  };
+}
+
+/** Hướng dẫn video này cần hiện: vượt mức tối đa của run mà tài khoản chưa xác nhận hướng dẫn đó. */
+export function pendingGuides(video: FinalVideoDto, { sourceLimit, sharedLimit }: Limits, seen: readonly GuideKey[]): GuideKey[] {
+  const { source, others } = readOverlaps(video);
+  const keys: GuideKey[] = [];
+  if (source !== null && overLimit(source, sourceLimit) && !seen.includes("overlap-source")) keys.push("overlap-source");
+  if (others.some((o) => overLimit(o.seconds, sharedLimit)) && !seen.includes("overlap-videos")) keys.push("overlap-videos");
+  return keys;
+}
+
 /** Mức tối đa (giây) từ tham số của run; 0 / thiếu = không giới hạn. */
 function limitParam(v: unknown): number | null {
   return typeof v === "number" && v > 0 ? v : null;
@@ -323,10 +401,12 @@ function readOverlaps(video: FinalVideoDto | undefined): { source: number | null
 
 /**
  * Đoạn trùng dài nhất của video (đọc từ stats.txt): với video gốc và với từng video khác của run.
- * Vượt mức tối đa của run thì tô màu cảnh báo; bấm một video khác để chuyển sang xem video đó.
+ * Vượt mức tối đa của run thì tô đỏ (số giây với video gốc, nút của video khác); bấm một video khác để chuyển sang
+ * xem video đó. `data-guide` đánh dấu chỗ hướng dẫn (GuideTour) chỉ vào.
  */
-function Overlaps({ source, others, sourceLimit, sharedLimit, onPick }: {
+function Overlaps({ source, sourceOver, others, sourceLimit, sharedLimit, onPick }: {
   source: number | null;
+  sourceOver: boolean;
   others: FinalVideoDto["videoOverlaps"];
   sourceLimit: number | null;
   sharedLimit: number | null;
@@ -336,15 +416,17 @@ function Overlaps({ source, others, sourceLimit, sharedLimit, onPick }: {
   const locale = useLocale();
   const fmt = (s: number, digits = 2) =>
     t.results.overlapSeconds(s.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits }));
-  const over = (s: number, limit: number | null) => limit !== null && s > limit + 1e-6;
+  const firstOver = others.find((o) => overLimit(o.seconds, sharedLimit))?.index;
   return (
     <div className="overlap">
       <span className="vinfo__label">{t.results.overlap}</span>
       {source !== null && (
         <div className="overlap__row">
           <span className="overlap__name">{t.results.overlapSource}</span>
-          <span className={`overlap__value${over(source, sourceLimit) ? " is-over" : ""}`}>
-            {fmt(source)}
+          <span className={`overlap__value${sourceOver ? " is-over" : ""}`}>
+            <span className="overlap__seconds" data-guide={sourceOver ? "overlap-source" : undefined}>
+              {fmt(source)}
+            </span>
             {sourceLimit !== null && <span className="overlap__limit"> · {t.results.overlapLimit(sourceLimit.toLocaleString(locale))}</span>}
           </span>
         </div>
@@ -360,7 +442,8 @@ function Overlaps({ source, others, sourceLimit, sharedLimit, onPick }: {
               <button
                 key={o.index}
                 type="button"
-                className={`overlap__chip${over(o.seconds, sharedLimit) ? " is-over" : ""}`}
+                className={`overlap__chip${overLimit(o.seconds, sharedLimit) ? " is-over" : ""}`}
+                data-guide={o.index === firstOver ? "overlap-videos" : undefined}
                 onClick={() => onPick(o.index)}
               >
                 {t.results.overlapVideo(o.index)} <b>{fmt(o.seconds)}</b>

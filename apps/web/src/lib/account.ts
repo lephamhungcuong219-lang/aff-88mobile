@@ -6,7 +6,7 @@
  */
 import { useRouter } from "next/navigation";
 import { useEffect, useSyncExternalStore } from "react";
-import { priceFor, type KeyMode, type MeDto, type PayMethod, type StoragePackDto, type StoragePlanId, type TopupOrderDto, type UserDto, type WalletDto } from "@media/shared";
+import { priceFor, type GuideKey, type KeyMode, type MeDto, type PayMethod, type StoragePackDto, type StoragePlanId, type TopupOrderDto, type UserDto, type WalletDto } from "@media/shared";
 import { api } from "@/client/api";
 
 export type { KeyMode, PayMethod };
@@ -150,6 +150,16 @@ export async function signOut(): Promise<void> {
 
 export async function acceptFirstRun(): Promise<void> {
   applyMe(await api.acceptTerms());
+}
+
+/** Người dùng bấm xác nhận một hướng dẫn: ẩn ngay, rồi lưu lên server để không hiện lại ở máy khác. */
+export async function markGuideSeen(key: GuideKey): Promise<void> {
+  const user = state?.user;
+  const seen = user?.guidesSeen ?? [];
+  if (!state || !user || seen.includes(key)) return;
+  set({ ...state, user: { ...user, guidesSeen: [...seen, key] } });
+  // admin đang vào tài khoản này: chỉ ẩn trên máy admin, người dùng thật vẫn được xem hướng dẫn
+  if (!user.impersonated) applyMe(await api.guideSeen(key));
 }
 
 export async function setPreferredKeys(keys: KeyMode): Promise<void> {

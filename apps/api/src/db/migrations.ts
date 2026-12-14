@@ -285,4 +285,7 @@ export const MIGRATIONS: string[] = [
   );
   create index admin_sessions_expires_idx on admin_sessions (expires_at);
   `,
+  /* 11: hướng dẫn (guided popover) người dùng đã bấm xác nhận, mỗi khoá chỉ hiện một lần cho mỗi tài khoản */ `
+  alter table users add column guides_seen text[] not null default '{}';
+  `,
 ];

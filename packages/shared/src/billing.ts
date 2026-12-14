@@ -69,6 +69,14 @@ export function transferContent(code: string): string {
 
 export type AuthMethod = "google" | "phone" | "dev";
 
+/**
+ * Hướng dẫn hiện một lần cho mỗi tài khoản, lần đầu gặp:
+ * - overlap-source: đoạn trùng với video gốc vượt mức tối đa (số giây tô đỏ)
+ * - overlap-videos: đoạn trùng với một video khác vượt mức tối đa (nút video tô đỏ)
+ */
+export const GUIDE_KEYS = ["overlap-source", "overlap-videos"] as const;
+export type GuideKey = (typeof GUIDE_KEYS)[number];
+
 export interface UserDto {
   id: number;
   name: string;
@@ -78,6 +86,8 @@ export interface UserDto {
   preferredKeys: KeyMode;
   /** Đã đồng ý điều khoản trước lần chạy đầu tiên. */
   termsAccepted: boolean;
+  /** Hướng dẫn (guided popover) đã bấm xác nhận: không hiện lại. */
+  guidesSeen: GuideKey[];
   createdAt: string;
   /** Phiên do admin mở để vào tài khoản này (backdoor). */
   impersonated: boolean;

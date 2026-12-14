@@ -581,4 +581,151 @@ export const docsVi: DocPage[] = [
       },
     ],
   },
+  {
+    slug: "disclaimer",
+    group: "help",
+    nav: "Miễn trừ trách nhiệm",
+    title: "Miễn trừ trách nhiệm",
+    lead: "Những gì Acme làm, những gì Acme không làm, và trách nhiệm của bạn đối với mọi video bạn tải về và đăng tải. Bằng việc tạo tài khoản, chạy, tải về hoặc đăng tải bất kỳ video nào tạo bằng Acme, bạn xác nhận đã đọc, hiểu và đồng ý với toàn bộ nội dung trang này.",
+    sections: [
+      {
+        id: "content",
+        eyebrow: "NỘI DUNG",
+        title: "Acme là công cụ, bạn là người đăng tải",
+        toc: "Trách nhiệm nội dung",
+        blocks: [
+          {
+            kind: "p",
+            text: "Acme là công cụ hỗ trợ chỉnh sửa video. Acme không chọn video nguồn, không duyệt video thành phẩm và không đăng video thay bạn. Mọi video Douyin bạn dán vào, mọi cài đặt xử lý bạn chọn, mọi video bạn tải về và mọi nơi bạn đăng tải đều do bạn tự quyết định.",
+          },
+          {
+            kind: "p",
+            text: "Bạn hoàn toàn chịu trách nhiệm về quyền sử dụng và bản quyền của nội dung bạn thêm, chỉnh sửa và đăng tải, kể cả hình ảnh, âm thanh, nhãn hiệu và sản phẩm xuất hiện trong video gốc. Acme không chịu trách nhiệm pháp lý về bất kỳ vấn đề bản quyền nào phát sinh từ nội dung đó.",
+          },
+        ],
+      },
+      {
+        id: "overlap-warnings",
+        eyebrow: "CẢNH BÁO TRÙNG LẶP",
+        title: "Acme cảnh báo những gì",
+        toc: "Cảnh báo trùng lặp",
+        blocks: [
+          {
+            kind: "p",
+            text: "Sau mỗi lần chạy, Acme đo đoạn trùng dài nhất của từng video thành phẩm và so với hai mức tối đa bạn đặt trong Cài đặt xử lý (mặc định 3 giây cho mỗi mức). Video nào vượt một trong hai mức là video vi phạm và được cảnh báo ở trang Video của lần chạy.",
+          },
+          {
+            kind: "table",
+            cols: 3,
+            rows: [
+              ["Loại trùng lặp", "Đo cái gì", "Cảnh báo hiển thị"],
+              [
+                "Đoạn giống video gốc",
+                "Đoạn dài nhất gồm các cảnh liên tiếp, giữ nguyên thứ tự như trong video gốc. So với mức \"Đoạn giống video gốc: tối đa\".",
+                "Số giây ở dòng \"Với video gốc\" chuyển sang màu đỏ.",
+              ],
+              [
+                "Trùng với video khác",
+                "Đoạn dài nhất gồm các cảnh giống hệt, cùng thứ tự, giữa video này và từng video khác của cùng lần chạy. So với mức \"Đoạn trùng liên tục dài tối đa\".",
+                "Nút của video bị trùng (Video 2, Video 3…) chuyển sang màu đỏ.",
+              ],
+            ],
+          },
+          {
+            kind: "note",
+            title: "Cảnh báo chỉ là công cụ hỗ trợ",
+            text: "Mức tối đa do bạn đặt, không phải do TikTok, Facebook, YouTube hay bất kỳ nền tảng nào công bố. Video không bị cảnh báo không có nghĩa là an toàn, không có nghĩa là được phép đăng và không bảo đảm sẽ không bị nền tảng xử lý. Acme không đo, không biết trước và không cam kết thay cho thuật toán phát hiện nội dung trùng lặp của bất kỳ nền tảng nào.",
+          },
+        ],
+      },
+      {
+        id: "first-warning",
+        eyebrow: "LẦN ĐẦU",
+        title: "Lần đầu nhận cảnh báo: hướng dẫn bắt buộc",
+        toc: "Lần đầu nhận cảnh báo",
+        blocks: [
+          {
+            kind: "p",
+            text: "Lần đầu tiên tài khoản của bạn gặp mỗi loại cảnh báo trên, Acme hiện một hướng dẫn (guided popover) chỉ thẳng vào chỗ tô đỏ, giải thích video vi phạm mức nào và vượt bao nhiêu giây. Trong lúc hướng dẫn hiện, cả trang bị khoá: bạn không thể đóng hướng dẫn bằng phím Esc, không thể bấm ra ngoài và không thể làm gì khác cho tới khi bấm \"Tiếp\" hoặc \"Tôi đã hiểu\".",
+          },
+          {
+            kind: "p",
+            text: "Khi bấm \"Tiếp\" hoặc \"Tôi đã hiểu\", bạn xác nhận rằng bạn đã nhận được cảnh báo, đã đọc toàn bộ nội dung, đã hiểu video nào vi phạm, vi phạm mức nào và rủi ro khi đăng tải video đó. Acme ghi nhận xác nhận này vào tài khoản của bạn và không hiện lại hướng dẫn đó lần nào nữa, trên mọi thiết bị.",
+          },
+          {
+            kind: "p",
+            text: "Việc tiếp nhận, đọc, hiểu, ghi nhớ và làm theo cảnh báo là trách nhiệm của bạn. Bấm qua hướng dẫn mà không đọc, đọc mà không hiểu, quên nội dung đã đọc, hoặc để người khác dùng tài khoản của bạn bấm thay đều được coi là bạn đã nhận và đã hiểu cảnh báo.",
+          },
+          {
+            kind: "note",
+            title: "Rời trang khi hướng dẫn đang hiện",
+            text: "Nếu hướng dẫn đang hiện mà bạn đóng tab, tắt trình duyệt, tải lại trang, chuyển sang trang khác, tắt máy hoặc mất kết nối, dù cố ý hay vô tình, Acme coi như bạn đã nhận, đã hiểu và đã đồng ý với toàn bộ cảnh báo trong hướng dẫn đó, kể cả các bước bạn chưa xem tới, bất kể bạn đã đọc hay chưa. Hướng dẫn có thể hiện lại ở lần sau bạn mở trang Video cho tới khi bạn bấm xác nhận, nhưng việc hiện lại chỉ để nhắc bạn, không làm lùi thời điểm bạn được coi là đã nhận cảnh báo. Acme không chịu bất kỳ trách nhiệm pháp lý nào phát sinh từ việc bạn rời trang khi hướng dẫn đang hiện.",
+          },
+        ],
+      },
+      {
+        id: "later-warnings",
+        eyebrow: "CÁC LẦN SAU",
+        title: "Các lần sau: chỉ còn màu đỏ",
+        toc: "Các lần sau",
+        blocks: [
+          {
+            kind: "p",
+            text: "Sau khi bạn đã xác nhận hướng dẫn, Acme không hiện hướng dẫn cho loại cảnh báo đó nữa. Từ đó trở đi, video vi phạm chỉ được cảnh báo bằng màu đỏ ở số giây hoặc ở nút video bị trùng. Màu đỏ đó là cảnh báo đầy đủ, có giá trị như hướng dẫn bạn đã xác nhận ở lần đầu.",
+          },
+          {
+            kind: "p",
+            text: "Acme không gửi email, tin nhắn hay thông báo nhắc lại, không chặn bạn tải về và không chặn bạn đăng tải video vi phạm. Việc xem cảnh báo của từng video trước khi tải về và đăng tải là trách nhiệm của bạn, ở mọi lần chạy.",
+          },
+        ],
+      },
+      {
+        id: "no-liability",
+        eyebrow: "MIỄN TRỪ",
+        title: "Acme không chịu trách nhiệm",
+        toc: "Phạm vi miễn trừ",
+        blocks: [
+          {
+            kind: "p",
+            text: "Acme không chịu bất kỳ trách nhiệm pháp lý nào và không bồi thường cho bất kỳ hậu quả nào phát sinh khi bạn đăng tải video đã được cảnh báo, dù ở lần đầu (đã có hướng dẫn bắt buộc) hay ở các lần sau (chỉ có màu đỏ), trong mọi trường hợp sau:",
+          },
+          {
+            kind: "steps",
+            items: [
+              { title: "Bỏ lỡ cảnh báo", text: "Bạn không xem trang Video, không để ý màu đỏ, hoặc bấm qua hướng dẫn mà không đọc." },
+              { title: "Biết mà vẫn đăng", text: "Bạn đã nhận cảnh báo, biết video vi phạm, nhưng vẫn đăng tải, đăng lại (reup) hoặc chia sẻ video đó." },
+              { title: "Tự nâng mức tối đa", text: "Bạn đặt mức tối đa cao hơn mặc định, đặt 0 (không giới hạn), hoặc chạy lại với cài đặt khác để video không còn bị tô đỏ." },
+              { title: "Sửa video sau khi tải về", text: "Bạn cắt, ghép, chỉnh sửa video bằng công cụ khác sau khi tải về khỏi Acme." },
+            ],
+          },
+          {
+            kind: "p",
+            text: "Các hậu quả Acme không chịu trách nhiệm gồm, nhưng không giới hạn ở: video bị gỡ, bị ẩn, bị giới hạn phân phối hoặc bị đánh dấu là nội dung không nguyên bản; tài khoản TikTok hoặc tài khoản trên bất kỳ nền tảng nào bị cảnh cáo, bị gậy bản quyền, bị tắt kiếm tiền, bị khoá tính năng livestream hoặc giỏ hàng, bị khoá tạm thời, bị cấm vĩnh viễn hoặc bị xoá; mất lượt xem, người theo dõi, doanh thu, hoa hồng tiếp thị liên kết hoặc đơn hàng; khiếu nại, yêu cầu bồi thường hoặc kiện tụng từ chủ sở hữu nội dung gốc, nhãn hàng hay bất kỳ bên thứ ba nào; và mọi chi phí, tiền phạt hoặc phí pháp lý đi kèm.",
+          },
+          {
+            kind: "note",
+            title: "Ví dụ",
+            text: "Video 1 có đoạn giống video gốc dài 4,25 giây, mức tối đa là 3 giây. Lần đầu, Acme hiện hướng dẫn bắt buộc và bạn bấm \"Tôi đã hiểu\". Ở các lần chạy sau, những video tương tự chỉ có số giây tô đỏ. Nếu bạn vẫn đăng các video đó lên TikTok và tài khoản TikTok bị cấm vì đăng lại nội dung trùng lặp, toàn bộ thiệt hại do bạn tự chịu. Acme không chịu trách nhiệm pháp lý, không bồi thường và không can thiệp với TikTok thay bạn.",
+          },
+        ],
+      },
+      {
+        id: "your-duties",
+        eyebrow: "TRƯỚC KHI ĐĂNG",
+        title: "Việc bạn phải làm trước khi đăng",
+        toc: "Trước khi đăng",
+        blocks: [
+          {
+            kind: "steps",
+            items: [
+              { title: "Mở trang Video của lần chạy", text: "Xem từng video, không chỉ video đầu tiên. Mỗi video có cảnh báo riêng." },
+              { title: "Kiểm tra mục \"Đoạn trùng dài nhất\"", text: "Không đăng video có số giây màu đỏ ở dòng \"Với video gốc\" hoặc có nút video màu đỏ ở dòng \"Với các video khác\"." },
+              { title: "Kiểm tra lời thoại do AI viết", text: "Đối chiếu số liệu, giá và tên sản phẩm với thông tin thật trước khi đăng." },
+              { title: "Đọc chính sách của nền tảng", text: "Tự tìm hiểu và tuân thủ quy định về nội dung không nguyên bản, đăng lại và bản quyền của nền tảng bạn đăng lên. Các quy định này có thể thay đổi bất cứ lúc nào mà Acme không được báo trước." },
+            ],
+          },
+        ],
+      },
+    ],
+  },
 ];

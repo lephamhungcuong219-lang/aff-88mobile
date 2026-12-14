@@ -212,7 +212,12 @@ function FirstRunDialog({ onCancel, onAgree }: { onCancel: () => void; onAgree: 
       <h2 className="dialog__title" id="first-run-title">
         {t.firstRun.title}
       </h2>
-      <p className="dialog__body">{t.firstRun.body}</p>
+      <p className="dialog__body">
+        {t.firstRun.body}{" "}
+        <a href="/docs/disclaimer" target="_blank" rel="noopener">
+          {t.firstRun.disclaimerLink}
+        </a>
+      </p>
       <div className="callout">
         <span className="callout__title">{t.firstRun.chargedTitle}</span>
         <span>{t.firstRun.chargedBody(money(PRICE_OWN_KEYS), money(PRICE_ACME_KEYS))}</span>

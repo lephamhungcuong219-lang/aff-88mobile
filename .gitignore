@@ -57,6 +57,10 @@ web_modules/
 # Framework build outputs
 .next
 .next-test
+.next-e2e
+# Playwright: video, trace, báo cáo của mỗi lần chạy e2e
+test-results
+playwright-report
 out
 .nuxt
 dist

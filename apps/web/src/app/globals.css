@@ -2899,9 +2899,10 @@ input:checked + .radio {
 }
 
 .overlap__value.is-over,
+.overlap__value.is-over .overlap__limit,
 .overlap__chip.is-over,
 .overlap__chip.is-over b {
-  color: var(--warning-text);
+  color: var(--danger-text);
 }
 
 .overlap__chips {
@@ -2935,8 +2936,100 @@ input:checked + .radio {
 }
 
 .overlap__chip.is-over {
-  border-color: var(--warning-border);
-  background: var(--warning-bg);
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+.overlap__chip.is-over:hover {
+  border-color: var(--danger);
+}
+
+/* ----- Hướng dẫn bắt buộc (GuideTour) ----- */
+
+.guide {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+}
+
+/* chặn mọi thao tác trên trang tới khi bấm nút của popover */
+.guide__block {
+  position: absolute;
+  inset: 0;
+}
+
+/* khoảng sáng quanh phần tử được chỉ vào; bóng rất lớn làm tối phần còn lại của trang */
+.guide__spot {
+  position: fixed;
+  border-radius: 10px;
+  box-shadow: 0 0 0 9999px rgba(17, 24, 39, 0.45);
+  outline: 2px solid var(--danger);
+  outline-offset: 0;
+  pointer-events: none;
+}
+
+.guide__pop {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  background: var(--surface-default);
+  border: 1px solid var(--border-default);
+  border-radius: 12px;
+  box-shadow: 0 20px 24px -4px rgba(16, 24, 40, 0.12), 0 8px 8px -4px rgba(16, 24, 40, 0.05);
+}
+
+.guide__arrow {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  background: var(--surface-default);
+  border: 1px solid var(--border-default);
+  transform: rotate(45deg);
+}
+
+.guide__pop.is-above .guide__arrow {
+  bottom: -7px;
+  border-top: 0;
+  border-left: 0;
+}
+
+.guide__pop.is-below .guide__arrow {
+  top: -7px;
+  border-bottom: 0;
+  border-right: 0;
+}
+
+.guide__title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--danger-text);
+}
+
+.guide__body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.guide__foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.guide__count {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.guide__foot .btn {
+  margin-left: auto;
 }
 
 .vo {

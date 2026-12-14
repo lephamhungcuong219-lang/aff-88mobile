@@ -11,6 +11,7 @@ import type {
   DeleteResultDto,
   FinalVideosDto,
   ParamDef,
+  GuideKey,
   ParamGroup,
   ParamIssue,
   ParamValues,
@@ -88,6 +89,7 @@ export const api = {
   updateMe: (patch: { name?: string; preferredKeys?: KeyMode }) =>
     request<MeDto>("/api/me", { method: "PATCH", body: JSON.stringify(patch) }),
   acceptTerms: () => request<MeDto>("/api/me/accept-terms", post()),
+  guideSeen: (key: GuideKey) => request<MeDto>(`/api/me/guides/${key}`, post()),
   // ----- Ví, nạp tiền -----
   transactions: (query: TxQuery = {}) => {
     const params = new URLSearchParams();

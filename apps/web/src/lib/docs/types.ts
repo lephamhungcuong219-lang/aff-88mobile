@@ -8,7 +8,8 @@ export type DocSlug =
   | "process-settings"
   | "credits-and-pricing"
   | "storage"
-  | "faq";
+  | "faq"
+  | "disclaimer";
 
 export type DocGroup = "overview" | "setup" | "using" | "billing" | "help";
 
@@ -58,4 +59,5 @@ export const DOC_ORDER: DocSlug[] = [
   "credits-and-pricing",
   "storage",
   "faq",
+  "disclaimer",
 ];

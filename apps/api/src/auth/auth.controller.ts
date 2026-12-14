@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Patch, Post, Req, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Req, Res, UseGuards } from "@nestjs/common";
 import type { Request, Response } from "express";
 import type { AuthConfigDto, MeDto } from "@media/shared";
 import { BillingService } from "../billing/billing.service.js";
@@ -68,6 +68,14 @@ export class AuthController {
   @UseGuards(UserGuard)
   async acceptTerms(@CurrentUser() user: AuthedUser) {
     await this.auth.acceptTerms(user.id);
+    return this.me(user.id, user.impersonated);
+  }
+
+  @Post("me/guides/:key")
+  @HttpCode(200)
+  @UseGuards(UserGuard)
+  async guideSeen(@CurrentUser() user: AuthedUser, @Param("key") key: string) {
+    await this.auth.markGuideSeen(user.id, key);
     return this.me(user.id, user.impersonated);
   }
 

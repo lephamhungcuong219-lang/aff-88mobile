@@ -69,6 +69,10 @@ export function SignUpPage() {
       <div className="callout">
         <span className="callout__title">{t.auth.disclaimerTitle}</span>
         <span>{t.auth.disclaimer}</span>
+        {/* tab mới: không mất bước đăng ký đang làm */}
+        <a href="/docs/disclaimer" target="_blank" rel="noopener">
+          {t.auth.disclaimerLink}
+        </a>
       </div>
       <Checkbox checked={agreed} onChange={setAgreed}>
         {t.auth.agree}

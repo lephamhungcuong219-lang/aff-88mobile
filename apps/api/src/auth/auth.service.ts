@@ -12,7 +12,7 @@ import {
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import type { TransactionSql } from "postgres";
-import type { AuthMethod, KeyMode, OtpStartDto, UserDto } from "@media/shared";
+import { GUIDE_KEYS, type AuthMethod, type GuideKey, type KeyMode, type OtpStartDto, type UserDto } from "@media/shared";
 import { BillingService } from "../billing/billing.service.js";
 import { clearCookie, clientIp, readCookie, setCookie } from "../common/http.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
@@ -35,6 +35,7 @@ export interface UserRow {
   status: "active" | "disabled";
   preferred_keys: KeyMode;
   terms_accepted_at: Date | null;
+  guides_seen: string[];
   note: string | null;
   created_at: Date;
   last_seen_at: Date | null;
@@ -242,6 +243,14 @@ export class AuthService {
     await this.sql`update users set terms_accepted_at = coalesce(terms_accepted_at, now()) where id = ${userId}`;
   }
 
+  /** Ghi nhận người dùng đã bấm xác nhận một hướng dẫn (lặp lại không sao). */
+  async markGuideSeen(userId: number, key: string): Promise<void> {
+    if (!(GUIDE_KEYS as readonly string[]).includes(key)) throw new BadRequestException("Hướng dẫn không hợp lệ");
+    await this.sql`
+      update users set guides_seen = array_append(guides_seen, ${key}::text)
+      where id = ${userId} and not (${key}::text = any(guides_seen))`;
+  }
+
   async userRow(userId: number): Promise<UserRow | null> {
     const [row] = await this.sql<UserRow[]>`select * from users where id = ${userId}`;
     return row ?? null;
@@ -256,6 +265,7 @@ export class AuthService {
       authMethod: row.auth_method,
       preferredKeys: row.preferred_keys,
       termsAccepted: !!row.terms_accepted_at,
+      guidesSeen: (row.guides_seen ?? []).filter((k): k is GuideKey => (GUIDE_KEYS as readonly string[]).includes(k)),
       createdAt: row.created_at.toISOString(),
       impersonated,
     };
