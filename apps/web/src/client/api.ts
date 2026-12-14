@@ -11,6 +11,8 @@ import type {
   DeleteResultDto,
   FinalVideosDto,
   ParamDef,
+  CreateFeedbackRequest,
+  FeedbackDto,
   GuideKey,
   ParamGroup,
   ParamIssue,
@@ -122,6 +124,8 @@ export const api = {
   clean: (id: number) => request<CleanResultDto>(`/api/runs/${id}/clean`, { method: "POST" }),
   storage: (id: number) => request<RunStorageDto>(`/api/runs/${id}/storage`),
   videos: (id: number) => request<FinalVideosDto>(`/api/runs/${id}/videos`),
+  feedback: (id: number) => request<FeedbackDto[]>(`/api/runs/${id}/feedback`),
+  sendFeedback: (id: number, body: CreateFeedbackRequest) => request<FeedbackDto>(`/api/runs/${id}/feedback`, post(body)),
   stepLog: async (id: number, step: StepKey): Promise<string> => {
     const res = await fetch(`/api/runs/${id}/steps/${step}/log`, { cache: "no-store" });
     if (!res.ok) throw new ApiError(res.status === 404 ? "Bước này chưa có log" : `Lỗi ${res.status}`, res.status);

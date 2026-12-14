@@ -47,6 +47,7 @@ Mở http://localhost:3012/runs/101/videos. Các run có sẵn:
 | 104 | Không vi phạm |
 | 105 | Lỗi ở bước 6 (Nấu các cảnh) |
 | 106 | Đang chạy |
+| 107 | Video 2 có trong báo cáo nhưng không có file (dấu chấm hỏi, form phản hồi mở sẵn) |
 
 Đăng nhập OTP: số `0912345678`, mã `123456`.
 
@@ -58,6 +59,7 @@ Mở http://localhost:3012/runs/101/videos. Các run có sẵn:
 | `runs.spec.ts` | Tạo lần chạy (link sai, link đúng, lần chạy đầu phải đồng ý miễn trừ, chưa đăng nhập); Lịch sử và lọc; huỷ; chạy tiếp; xem video |
 | `results.spec.ts` | Chuyển video; nút video trùng; cảnh báo chỉ bằng màu đỏ; tab Cài đặt đã dùng; dọn; xoá |
 | `guide-tour.spec.ts` | Hướng dẫn bắt buộc: chặn trang; đóng trình duyệt / tab rồi mở lại; tự chuyển tới video vi phạm; run khác cùng cảnh báo; server lỗi khi lưu |
+| `feedback.spec.ts` | Video không có file: dấu chấm hỏi, không cảnh báo chữ, không tải được; form phản hồi (sao, vấn đề, lời nhắn, liên hệ, bàn phím); chặn gửi trống / quá dài; server lỗi; video có file mở form từ một dòng |
 | `billing.spec.ts` | Số dư và giao dịch; nạp tiền (dưới mức tối thiểu, nhận tiền, hết hạn); mua gói lưu trữ; không đủ credit |
 | `profile-docs.spec.ts` | Thêm / xoá key API; trang Miễn trừ trách nhiệm |
 

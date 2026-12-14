@@ -19,6 +19,7 @@ import { ProfilesService } from "./profiles/profiles.service.js";
 import { PipelineService } from "./pipeline/pipeline.service.js";
 import { RetentionService } from "./retention/retention.service.js";
 import { ParamsController, RunsController } from "./runs/runs.controller.js";
+import { FeedbackService } from "./runs/feedback.service.js";
 import { RunsRepository } from "./runs/runs.repository.js";
 import { RunsService } from "./runs/runs.service.js";
 
@@ -50,6 +51,7 @@ import { RunsService } from "./runs/runs.service.js";
     AdminGuard,
     PipelineService,
     RunsService,
+    FeedbackService,
     RetentionService,
     AdminService,
   ],

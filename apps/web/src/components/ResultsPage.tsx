@@ -9,8 +9,9 @@ import { useLocale, useT } from "@/i18n/client";
 import { markGuideSeen, priceFor, storagePackActive, useAccount, useRequireSignIn } from "@/lib/account";
 import { date, fileSize } from "@/lib/format";
 import { KEEP_DAYS_FREE, KEEP_DAYS_PACK, money } from "@/lib/pricing";
+import { FeedbackForm } from "./Feedback";
 import { GuideTour, type GuideStep } from "./GuideTour";
-import { ReviewOkIcon, ReviewWarnIcon } from "./icons";
+import { ReviewOkIcon } from "./icons";
 import { enumLabel, labelFor } from "./ProcessSettings";
 import { RunTabs } from "./RunTabs";
 import { RunHeading, RunSkeleton } from "./RunShell";
@@ -53,6 +54,14 @@ export function ResultsPage() {
     const pending = data.videos.map((v) => pendingGuides(v, limits, guidesSeen).length > 0);
     if (!pending[current] && pending.includes(true)) setCurrent(pending.indexOf(true));
   }, [run, data, guidesSeen, current]);
+  // Video không có file (missing) không có gì để tải: thumbnail / trình phát của nó không bao giờ báo xong, nên tự cho
+  // chuỗi tải nhỏ giọt đi tiếp qua nó
+  useEffect(() => {
+    if (!data) return;
+    const shown = data.videos[Math.min(current, Math.max(0, data.videos.length - 1))];
+    if (thumbs === 0 && shown?.missing) allowThumbs(1);
+    if (thumbs > 0 && data.videos[thumbs - 1]?.missing) allowThumbs(thumbs + 1);
+  }, [data, current, thumbs]);
   // giữ URL khớp tab đang xem: tải lại trang / bấm Back từ tab Tiến độ thì về đúng tab
   const pickTab = (next: Tab) => {
     setTab(next);
@@ -78,7 +87,11 @@ export function ResultsPage() {
 
   const videos = data.videos;
   const total = videos.reduce((s, v) => s + v.sizeBytes, 0);
-  const review = videos.filter((v) => v.warnings.length > 0).length;
+  const present = videos.filter((v) => !v.missing);
+  const missingCount = videos.length - present.length;
+  const limits = runLimits(run);
+  const isOver = (v: FinalVideoDto) => videoOver(v, limits, !run);
+  const overCount = present.filter(isOver).length;
   const keepDays = account && storagePackActive(account) ? KEEP_DAYS_PACK : KEEP_DAYS_FREE;
   const finishedAt = view.finishedAt ?? view.createdAt;
   const keptUntil = view.billing?.keptUntil ?? new Date(Date.parse(finishedAt) + keepDays * DAY).toISOString();
@@ -88,15 +101,10 @@ export function ResultsPage() {
   const charged = (billing?.charged ?? 0) - (billing?.refunded ?? 0);
   const video = videos[Math.min(current, Math.max(0, videos.length - 1))];
   const overlaps = readOverlaps(video);
-  const { sourceLimit, sharedLimit } = runLimits(run);
-  // Đoạn trùng với video gốc quá mức: tô đỏ số giây thay cho dòng cảnh báo chữ. Chưa có tham số của run (mới có tóm
-  // tắt) thì dựa vào cảnh báo trong báo cáo.
-  const sourceOver =
-    overlaps.source !== null &&
-    (sourceLimit !== null ? overLimit(overlaps.source, sourceLimit) : !run && !!video?.warnings.some(isSourceWarning));
+  const { sourceLimit, sharedLimit } = limits;
+  // Mọi cảnh báo hiện bằng hình, không bằng chữ: vượt mức trùng = màu đỏ, thiếu file = dấu chấm hỏi
+  const sourceOver = !!video && sourceIsOver(video, limits, !run);
   const othersOver = overlaps.others.filter((o) => overLimit(o.seconds, sharedLimit));
-  // cảnh báo đoạn trùng với video gốc đã hiện bằng số giây đỏ: không nhắc lại bằng chữ
-  const textWarnings = (video?.warnings ?? []).filter((w) => overlaps.source === null || !isSourceWarning(w));
   // API cũ chưa có guidesSeen: coi như chưa xem hướng dẫn nào
   const pending = run && guidesSeen && video ? pendingGuides(video, { sourceLimit, sharedLimit }, guidesSeen) : [];
   const guides: GuideStep[] = [];
@@ -125,7 +133,7 @@ export function ResultsPage() {
 
   const downloadAll = () => {
     // Chưa có endpoint zip: tải lần lượt từng file
-    videos.forEach((v, i) => {
+    present.forEach((v, i) => {
       setTimeout(() => {
         const a = document.createElement("a");
         a.href = api.fileUrl(view.id, v.name, true);
@@ -146,7 +154,7 @@ export function ResultsPage() {
             <button type="button" className="btn" disabled={!run} onClick={() => setCleaning(true)}>
               {t.results.cleanOrDelete}
             </button>
-            {videos.length > 0 && (
+            {present.length > 0 && (
               <button type="button" className="btn btn--primary" onClick={downloadAll}>
                 {t.results.downloadAll(fileSize(total))}
               </button>
@@ -168,7 +176,11 @@ export function ResultsPage() {
           <div className="stat">
             <span className="stat__label">{t.results.count}</span>
             <span className="stat__value">{t.results.countValue(videos.length)}</span>
-            <span className="stat__note">{t.results.readyReview(videos.length - review, review)}</span>
+            <span className="stat__note">
+              {t.results.readyCount(present.length - overCount)}
+              {overCount > 0 && <span className="stat__over">{` · ${t.results.overCount(overCount)}`}</span>}
+              {missingCount > 0 && ` · ${t.results.missingCount(missingCount)}`}
+            </span>
           </div>
           <div className="stat">
             <span className="stat__label">{t.results.charged}</span>
@@ -217,9 +229,15 @@ export function ResultsPage() {
               <span className="vlist__head">{t.results.listHead(videos.length, fileSize(total))}</span>
               {videos.map((v, i) => (
                 <button key={v.name} type="button" className={`vitem${i === current ? " is-active" : ""}`} onClick={() => setCurrent(i)} aria-current={i === current}>
-                  <span className="vthumb">
-                    {/* #t=0.5: trình duyệt hiện khung hình giây 0,5 làm ảnh thu nhỏ */}
-                    {i < thumbs && (
+                  <span className={`vthumb${v.missing ? " vthumb--missing" : ""}`}>
+                    {!v.missing && isOver(v) && (
+                      <span className="vthumb__over" role="img" aria-label={t.results.overMark(v.index ?? i + 1)} />
+                    )}
+                    {v.missing ? (
+                      <MissingMark size="sm" label={t.feedback.missingThumb(v.index ?? i + 1)} />
+                    ) : (
+                      /* #t=0.5: trình duyệt hiện khung hình giây 0,5 làm ảnh thu nhỏ */
+                      i < thumbs && (
                       <video
                         src={`${api.fileUrl(view.id, v.name)}#t=0.5`}
                         preload="metadata"
@@ -229,6 +247,7 @@ export function ResultsPage() {
                         onLoadedData={() => allowThumbs(i + 2)}
                         onError={() => allowThumbs(i + 2)}
                       />
+                      )
                     )}
                   </span>
                   <span className="vitem__text">
@@ -236,13 +255,9 @@ export function ResultsPage() {
                     <span className="vitem__title">{v.title ?? v.name}</span>
                     <span className="vitem__meta">
                       {shortDuration(v.durationText)}
-                      {fileSize(v.sizeBytes)}
+                      {v.missing ? t.feedback.missingFile : fileSize(v.sizeBytes)}
                     </span>
-                    {v.warnings.length > 0 ? (
-                      <Badge tone="warning" small>
-                        {t.results.needsReview(v.warnings.length)}
-                      </Badge>
-                    ) : (
+                    {!v.missing && !isOver(v) && (
                       <Badge tone="success" small>
                         {t.results.noWarnings}
                       </Badge>
@@ -252,16 +267,24 @@ export function ResultsPage() {
               ))}
             </div>
 
-            <div className="player">
-              <video
-                key={video.name}
-                src={api.fileUrl(view.id, video.name)}
-                controls
-                playsInline
-                preload="metadata"
-                onLoadedMetadata={() => allowThumbs(1)}
-                onError={() => allowThumbs(1)}
-              />
+            <div className={`player${video.missing ? " player--missing" : ""}`}>
+              {video.missing ? (
+                <div className="player__missing">
+                  <MissingMark size="lg" />
+                  <b>{t.feedback.missingPlayer}</b>
+                  <span>{t.feedback.missingPlayerBody}</span>
+                </div>
+              ) : (
+                <video
+                  key={video.name}
+                  src={api.fileUrl(view.id, video.name)}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  onLoadedMetadata={() => allowThumbs(1)}
+                  onError={() => allowThumbs(1)}
+                />
+              )}
             </div>
 
             <div className="vinfo">
@@ -276,9 +299,15 @@ export function ResultsPage() {
                   {t.results.next}
                 </button>
                 <span className="pager__gap" />
-                <a className="btn" href={api.fileUrl(view.id, video.name, true)} download={video.name}>
-                  {t.results.download(fileSize(video.sizeBytes))}
-                </a>
+                {video.missing ? (
+                  <button type="button" className="btn" disabled>
+                    {t.feedback.missingFile}
+                  </button>
+                ) : (
+                  <a className="btn" href={api.fileUrl(view.id, video.name, true)} download={video.name}>
+                    {t.results.download(fileSize(video.sizeBytes))}
+                  </a>
+                )}
               </div>
               <div>
                 <span className="vinfo__eyebrow">{t.results.suggested(video.index ?? current + 1)}</span>
@@ -287,7 +316,7 @@ export function ResultsPage() {
                   {video.title && <CopyButton text={video.title} label={t.results.copyTitle} />}
                 </div>
                 <p className="vinfo__file">
-                  {video.name}
+                  {video.missing ? t.feedback.missingFile : video.name}
                   {video.durationText ? `  ·  ${video.durationText}` : ""}
                 </p>
               </div>
@@ -320,17 +349,18 @@ export function ResultsPage() {
                   <span className="stat__note">{t.results.checkBefore}</span>
                 </div>
               )}
-              {textWarnings.length > 0 ? (
-                <div className="review review--warn">
-                  <ReviewWarnIcon />
-                  <span>{t.results.reviewWarn(textWarnings.join(" · "))}</span>
-                </div>
-              ) : data.report && video.warnings.length === 0 ? (
+              {data.report && !video.missing && !isOver(video) && (
                 <div className="review review--ok">
                   <ReviewOkIcon />
                   <span>{t.results.reviewOk}</span>
                 </div>
-              ) : null}
+              )}
+              {/* video thiếu file: form mở sẵn ngay dưới mô tả; video có file: gọn trong một dòng, bấm mới mở */}
+              {video.missing ? (
+                <FeedbackForm key={`${view.id}-${video.name}`} runId={view.id} videoIndex={video.index ?? current + 1} missing presetIssues={["missing_video"]} />
+              ) : (
+                <ReportProblem key={`${view.id}-${video.name}`} runId={view.id} videoIndex={video.index ?? current + 1} />
+              )}
             </div>
           </section>
         )}
@@ -360,9 +390,51 @@ function shortDuration(text: string | null): string {
   return `${first?.trim()}  ·  `;
 }
 
+/** Dấu chấm hỏi thay cho video không có file. */
+function MissingMark({ size, label }: { size: "sm" | "lg"; label?: string }) {
+  return (
+    <span className={`missing-mark missing-mark--${size}`} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
+      ?
+    </span>
+  );
+}
+
+/** Video có file: một dòng "Bạn thấy video này bị lỗi?", bấm thì mở form phản hồi. */
+function ReportProblem({ runId, videoIndex }: { runId: number; videoIndex: number }) {
+  const t = useT();
+  const [open, setOpen] = useState(false);
+  if (open) return <FeedbackForm runId={runId} videoIndex={videoIndex} onClose={() => setOpen(false)} />;
+  return (
+    <button type="button" className="report-problem" onClick={() => setOpen(true)}>
+      <span className="report-problem__icon" aria-hidden>
+        ?
+      </span>
+      <span>{t.feedback.title}</span>
+      <span className="report-problem__go" aria-hidden>
+        →
+      </span>
+    </button>
+  );
+}
+
 /** Cảnh báo "Đoạn giống hệt video gốc dài X giây ở …, quá mức cho phép …" của final_report.py (luôn tiếng Việt). */
 function isSourceWarning(w: string): boolean {
   return w.startsWith("Đoạn giống hệt video gốc");
+}
+
+/**
+ * Đoạn trùng với video gốc vượt mức tối đa của run. Chưa có tham số của run (`summaryOnly`: mới có tóm tắt) thì dựa vào
+ * cảnh báo trong báo cáo; cảnh báo đó không bao giờ hiện thành chữ.
+ */
+function sourceIsOver(v: FinalVideoDto, { sourceLimit }: Limits, summaryOnly: boolean): boolean {
+  const { source } = readOverlaps(v);
+  if (source === null) return false;
+  return sourceLimit !== null ? overLimit(source, sourceLimit) : summaryOnly && v.warnings.some(isSourceWarning);
+}
+
+/** Video vượt mức trùng (với video gốc hoặc với một video khác): đánh dấu đỏ trong danh sách. */
+function videoOver(v: FinalVideoDto, limits: Limits, summaryOnly: boolean): boolean {
+  return sourceIsOver(v, limits, summaryOnly) || readOverlaps(v).others.some((o) => overLimit(o.seconds, limits.sharedLimit));
 }
 
 function overLimit(s: number, limit: number | null): boolean {

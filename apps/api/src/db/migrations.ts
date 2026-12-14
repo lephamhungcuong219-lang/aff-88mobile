@@ -288,4 +288,19 @@ export const MIGRATIONS: string[] = [
   /* 11: hướng dẫn (guided popover) người dùng đã bấm xác nhận, mỗi khoá chỉ hiện một lần cho mỗi tài khoản */ `
   alter table users add column guides_seen text[] not null default '{}';
   `,
+  /* 12: phản hồi của người dùng về một lần chạy / một video (form ở trang Video). Xoá run vẫn giữ phản hồi. */ `
+  create table feedback (
+    id           bigserial primary key,
+    user_id      bigint not null references users(id) on delete cascade,
+    run_id       bigint references runs(id) on delete set null,
+    video_index  integer,
+    ratings      jsonb not null default '{}',
+    issues       text[] not null default '{}',
+    message      text not null default '',
+    contact_ok   boolean not null default false,
+    created_at   timestamptz not null default now()
+  );
+  create index feedback_run_idx on feedback (run_id, created_at desc);
+  create index feedback_created_idx on feedback (created_at desc);
+  `,
 ];

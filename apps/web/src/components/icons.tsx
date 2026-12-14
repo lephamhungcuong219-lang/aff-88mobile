@@ -101,16 +101,6 @@ export function ReviewOkIcon() {
   );
 }
 
-export function ReviewWarnIcon() {
-  return (
-    <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden>
-      <circle cx="9" cy="9" r="9" fill="#F79009" />
-      <path d="M9 5V10" stroke="white" strokeWidth="1.8" strokeLinecap="round" />
-      <circle cx="9" cy="12.8" r="1" fill="white" />
-    </svg>
-  );
-}
-
 export function PlayIcon({ size = 20 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 20 20" fill="none" aria-hidden>

@@ -158,11 +158,43 @@ export interface FinalVideoDto {
   sourceOverlapS: number | null;
   /** Đoạn trùng dài nhất với từng video khác của run (giây). */
   videoOverlaps: { index: number; seconds: number }[];
+  /** Có trong báo cáo (kế hoạch của run) nhưng không có file trong output/final: không xem, không tải được. */
+  missing: boolean;
 }
 
 export interface FinalVideosDto {
   videos: FinalVideoDto[];
   report: string | null;
+}
+
+// ----- Phản hồi của người dùng về một lần chạy / một video -----
+
+/** Vấn đề người dùng gặp, chọn nhiều. */
+export const FEEDBACK_ISSUES = ["missing_video", "other_videos", "slow", "voiceover", "quality", "charge", "other"] as const;
+export type FeedbackIssue = (typeof FEEDBACK_ISSUES)[number];
+
+/** Ba mục chấm 1–5 sao. */
+export const FEEDBACK_RATINGS = ["experience", "process", "result"] as const;
+export type FeedbackRatingKey = (typeof FEEDBACK_RATINGS)[number];
+
+export const FEEDBACK_MESSAGE_MAX = 2000;
+
+/** `POST /api/runs/:id/feedback`. Cần ít nhất một mức sao, một vấn đề hoặc lời nhắn. */
+export interface CreateFeedbackRequest {
+  /** Video được phản hồi (null: cả lần chạy). */
+  videoIndex: number | null;
+  ratings: Partial<Record<FeedbackRatingKey, number>>;
+  issues: FeedbackIssue[];
+  message: string;
+  /** Cho phép Acme liên hệ lại về phản hồi này. */
+  contactOk: boolean;
+}
+
+export interface FeedbackDto extends CreateFeedbackRequest {
+  id: number;
+  /** null: lần chạy đã bị xoá (phản hồi vẫn được giữ). */
+  runId: number | null;
+  createdAt: string;
 }
 
 /** Dung lượng thư mục job của run, cho hộp thoại xoá. */

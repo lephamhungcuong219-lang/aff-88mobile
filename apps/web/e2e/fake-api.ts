@@ -2,6 +2,7 @@ import {
   STEPS,
   STORAGE_PLANS,
   transferContent,
+  type FeedbackDto,
   type FinalVideoDto,
   type FinalVideosDto,
   type GuideKey,
@@ -60,6 +61,10 @@ export class FakeApi {
   topups = new Map<string, TopupOrderDto>();
   packs: WalletDto["storage"]["packs"] = [];
   runs = new Map<number, FakeRun>();
+  /** = bảng feedback */
+  feedback: FeedbackDto[] = [];
+  /** Server lỗi khi gửi phản hồi. */
+  failFeedback = false;
   /** Mọi request đã nhận: "METHOD /path". */
   log: string[] = [];
   private nextRunId = 200;
@@ -79,6 +84,8 @@ export class FakeApi {
     this.runs.set(104, fakeRun(104, "success", [video(1, 2.1, [[2, 1]]), video(2, 1.5, [[1, 1]])]));
     this.runs.set(105, fakeRun(105, "failed", []));
     this.runs.set(106, fakeRun(106, "running", []));
+    // Run 107: Video 2 có trong báo cáo nhưng không có file (final_report.py ghi cảnh báo thiếu file).
+    this.runs.set(107, fakeRun(107, "success", [video(1, 2, [[2, 0]]), { ...video(2, 1, [[1, 0]]), ...MISSING }]));
   }
 
   // ----- dữ liệu -----
@@ -261,7 +268,7 @@ export class FakeApi {
       this.runs.set(id, run);
       return json(run.detail);
     }
-    if ((m = pathname.match(/^\/api\/runs\/(\d+)(?:\/(events|videos|cancel|resume|rerun|clean|storage)|\/steps\/(\w+)\/log)?$/))) {
+    if ((m = pathname.match(/^\/api\/runs\/(\d+)(?:\/(events|videos|cancel|resume|rerun|clean|storage|feedback)|\/steps\/(\w+)\/log)?$/))) {
       const id = Number(m[1]);
       const found = this.runs.get(id);
       if (!found) return fail(404, "Không tìm thấy lần chạy");
@@ -271,6 +278,26 @@ export class FakeApi {
           return { status: 200, contentType: "text/event-stream", body: `data: ${JSON.stringify({ type: "snapshot", run: d })}\n\n` };
         case "videos":
           return json(found.videos);
+        case "feedback": {
+          if (method === "GET") return json(this.feedback.filter((f) => f.runId === id).toReversed());
+          if (this.failFeedback) return fail(500, "lỗi giả lập");
+          const ratings = (b.ratings ?? {}) as FeedbackDto["ratings"];
+          const issues = (Array.isArray(b.issues) ? b.issues : []) as FeedbackDto["issues"];
+          const message = typeof b.message === "string" ? b.message.trim() : "";
+          if (!Object.keys(ratings).length && !issues.length && !message) return fail(400, "Chọn ít nhất một mức đánh giá, một vấn đề, hoặc viết vài dòng");
+          const fb: FeedbackDto = {
+            id: this.feedback.length + 1,
+            runId: id,
+            videoIndex: typeof b.videoIndex === "number" ? b.videoIndex : null,
+            ratings,
+            issues,
+            message,
+            contactOk: b.contactOk === true,
+            createdAt: new Date().toISOString(),
+          };
+          this.feedback.push(fb);
+          return json(fb);
+        }
         case "cancel":
           setStatus(d, "cancelled");
           return json(d);
@@ -296,6 +323,13 @@ export class FakeApi {
   }
 }
 
+/** Video không có file: API trả tên giả, 0 byte, kèm cảnh báo thiếu file của báo cáo. */
+const MISSING: Pick<FinalVideoDto, "missing" | "sizeBytes" | "warnings"> = {
+  missing: true,
+  sizeBytes: 0,
+  warnings: ["Chưa có file video này trong thư mục final."],
+};
+
 function video(index: number, sourceOverlapS: number, videoOverlaps: [number, number][]): FinalVideoDto {
   return {
     name: `job_video_${index}.mp4`,
@@ -308,6 +342,7 @@ function video(index: number, sourceOverlapS: number, videoOverlaps: [number, nu
     warnings: sourceOverlapS > LIMIT ? [`Đoạn giống hệt video gốc dài ${sourceOverlapS} giây ở 0:02–0:06, quá mức cho phép ${LIMIT} giây.`] : [],
     sourceOverlapS,
     videoOverlaps: videoOverlaps.map(([i, seconds]) => ({ index: i, seconds })),
+    missing: false,
   };
 }
 

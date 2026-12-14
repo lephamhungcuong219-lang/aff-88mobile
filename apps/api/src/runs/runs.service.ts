@@ -15,6 +15,7 @@ import {
   validateParams,
   type CleanResultDto,
   type DeleteResultDto,
+  type FinalVideoDto,
   type FinalVideosDto,
   type ParamValues,
   type RunDetailDto,
@@ -307,11 +308,12 @@ export class RunsService {
     const names = await readdir(finalDir).catch(() => [] as string[]);
     const report = names.includes(REPORT_FILE_NAME) ? REPORT_FILE_NAME : null;
     const sections = report ? parseReport(await readFile(path.join(finalDir, report), "utf8").catch(() => "")) : [];
-    const videos = [];
+    const videos: FinalVideoDto[] = [];
     for (const name of names.filter((n) => n.toLowerCase().endsWith(".mp4")).sort(naturalOrder)) {
       const index = Number(/video_(\d+)\.mp4$/i.exec(name)?.[1]) || null;
       const info = sections.find((s) => s.file === name) ?? sections.find((s) => index !== null && s.index === index);
       videos.push({
+        missing: false,
         name,
         sizeBytes: (await stat(path.join(finalDir, name)).catch(() => null))?.size ?? 0,
         index,
@@ -324,6 +326,25 @@ export class RunsService {
         videoOverlaps: info?.videoOverlaps ?? [],
       });
     }
+    // Video có trong báo cáo (kế hoạch) mà không có file: vẫn trả về, đánh dấu missing, để web hiện chỗ trống
+    // và cho người dùng báo lỗi. Tên giả "video_N.mp4" chỉ làm khoá, không có file để tải.
+    for (const s of sections) {
+      if (videos.some((v) => v.index === s.index || (s.file !== null && v.name === s.file))) continue;
+      videos.push({
+        missing: true,
+        name: s.file ?? `video_${s.index}.mp4`,
+        sizeBytes: 0,
+        index: s.index,
+        title: s.title,
+        angle: s.angle,
+        durationText: s.durationText,
+        transcript: s.transcript,
+        warnings: s.warnings,
+        sourceOverlapS: s.sourceOverlapS,
+        videoOverlaps: s.videoOverlaps,
+      });
+    }
+    videos.sort((a, b) => (a.index ?? Infinity) - (b.index ?? Infinity) || naturalOrder(a.name, b.name));
     return { videos, report };
   }
 

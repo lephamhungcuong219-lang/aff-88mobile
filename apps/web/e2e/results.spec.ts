@@ -32,8 +32,27 @@ test.describe("Trang Video", () => {
     await expect(page.locator(".overlap__value.is-over")).toContainText("3,80 giây");
     await expect(page.locator(".review--warn")).toHaveCount(0);
     await expect(page.locator(".review--ok")).toHaveCount(0);
-    // danh sách bên trái vẫn đánh dấu video cần xem lại
-    await expect(page.locator(".vitem").first()).toContainText("Cần xem lại · 1");
+    // danh sách bên trái: chấm đỏ thay cho nhãn chữ; ô Số video đếm bằng chữ đỏ
+    await expect(page.getByRole("img", { name: "Video 1: vượt mức trùng" })).toBeVisible();
+    await expect(page.locator(".vitem").first().getByText("Không có cảnh báo")).toHaveCount(0);
+    await expect(page.locator(".vitem").nth(1)).toContainText("Không có cảnh báo");
+    await expect(page.getByRole("img", { name: "Video 2: vượt mức trùng" })).toHaveCount(0);
+    await expect(page.locator(".stat__over")).toHaveText(" · 1 vượt mức trùng");
+    await expect(page.getByText(/Cần xem lại/)).toHaveCount(0);
+  });
+
+  test("không còn cảnh báo chỉ bằng chữ ở mọi video của mọi run", async ({ page, api }) => {
+    api.seen = ["overlap-source", "overlap-videos"];
+    for (const id of [101, 102, 103, 104, 107]) {
+      await page.goto(`/runs/${id}/videos`);
+      const items = page.locator(".vitem");
+      await expect(items.first()).toBeVisible();
+      for (let i = 0; i < (await items.count()); i++) {
+        await items.nth(i).click();
+        await expect(page.getByText(/Cần xem lại|Chưa có file video này trong thư mục final|Đoạn giống hệt video gốc/)).toHaveCount(0);
+        await expect(page.locator(".review--warn")).toHaveCount(0);
+      }
+    }
   });
 
   test("tab Cài đặt đã dùng hiện tham số của lần chạy", async ({ page }) => {

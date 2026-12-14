@@ -21,6 +21,7 @@ import { concat, defer, filter, interval, map, merge, mergeMap, type Observable 
 import { CurrentUser, UserGuard } from "../auth/auth.guard.js";
 import type { AuthedUser } from "../auth/auth.service.js";
 import { PipelineService } from "../pipeline/pipeline.service.js";
+import { FeedbackService } from "./feedback.service.js";
 import { RunsService } from "./runs.service.js";
 
 /** Giữ kết nối SSE qua proxy (Caddy / Next dev) khi lâu không có sự kiện. */
@@ -43,6 +44,7 @@ export class RunsController {
   constructor(
     private readonly runs: RunsService,
     private readonly pipeline: PipelineService,
+    private readonly feedback: FeedbackService,
   ) {}
 
   @Get("runs")
@@ -140,6 +142,17 @@ export class RunsController {
   @Get("runs/:id/videos")
   videos(@CurrentUser() user: AuthedUser, @Param("id", ParseIntPipe) id: number) {
     return this.runs.videos(id, user.id);
+  }
+
+  /** Phản hồi của người dùng về lần chạy / một video (đánh giá sao, vấn đề, lời nhắn). */
+  @Post("runs/:id/feedback")
+  sendFeedback(@CurrentUser() user: AuthedUser, @Param("id", ParseIntPipe) id: number, @Body() body: unknown) {
+    return this.feedback.create(id, user.id, body);
+  }
+
+  @Get("runs/:id/feedback")
+  listFeedback(@CurrentUser() user: AuthedUser, @Param("id", ParseIntPipe) id: number) {
+    return this.feedback.list(id, user.id);
   }
 
   /** Dọn dữ liệu: chỉ giữ output/final và log. */
