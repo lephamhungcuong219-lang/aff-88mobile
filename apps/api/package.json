@@ -12,7 +12,8 @@
     "dev": "pnpm build:shared && nest start --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/main.js",
-    "test": "pnpm build:shared && node scripts/test.mjs"
+    "test": "pnpm build:shared && node scripts/test.mjs",
+    "test:coverage": "pnpm build:shared && node scripts/test-coverage.mjs"
   },
   "dependencies": {
     "@media/shared": "link:../../packages/shared",

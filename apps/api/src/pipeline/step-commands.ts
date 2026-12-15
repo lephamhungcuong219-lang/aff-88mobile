@@ -72,7 +72,8 @@ export function scriptCommand(step: StepKey, paths: StepPaths, context: RunConte
       case "download_media":
         return {
           script: "download_media",
-          args: [aweme(), need(context.videoUrl, "videoUrl"), need(context.musicUrl, "musicUrl"), paths.input],
+          // HEVC được mã hoá lại ở bước split_video (bước CPU): bước tải chỉ chờ mạng, không giữ suất CPU
+          args: [aweme(), need(context.videoUrl, "videoUrl"), need(context.musicUrl, "musicUrl"), paths.input, "--defer-reencode"],
         };
       case "split_video":
         return { script: "split_video", args: [path.join(paths.input, `${aweme()}.mp4`), path.join(t, "sources")] };

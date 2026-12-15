@@ -1,7 +1,7 @@
 /** Lịch sử chạy: dữ liệu API trả về cho giao diện. */
 import type { ParamValues } from "./params.js";
 import type { RetryInfoDto } from "./retry.js";
-import type { StepKey } from "./steps.js";
+import type { SlotResource, StepKey } from "./steps.js";
 import type { KeyMode, RunBillingDto } from "./billing.js";
 
 export type RunStatus = "queued" | "running" | "success" | "failed" | "cancelled" | "interrupted";
@@ -43,6 +43,8 @@ export interface RunStepDto {
   lastLog: string | null;
   /** Số lần bước đã chạy trong run này (> 1: app đã tự chạy lại vì AI trả lời sai); null = 1. */
   attempts: number | null;
+  /** Đang xếp hàng chờ suất tài nguyên (CPU, Gemini…) để chạy bước này; null = không chờ. */
+  waitingFor: SlotResource | null;
 }
 
 /**

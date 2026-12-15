@@ -278,6 +278,11 @@ const vi: Dict = {
     "compose.report": () => "Viết báo cáo",
   },
   run: {
+    waitingSlot: (resource: string, position: number | null) =>
+      `Chờ ${({ cpu: "CPU", gemini: "Gemini", apify: "Apify", download: "lượt tải" } as Record<string, string>)[resource] ?? resource}${position ? ` · vị trí ${position}` : ""}`,
+    waitingSlotNote:
+      "Các bước dựng video (ffmpeg, OpenCV) chạy lần lượt trên máy xử lý, chia lượt công bằng giữa người dùng; bước gọi AI không phải chờ CPU.",
+    waitingServiceNote: "Dịch vụ này giới hạn số lần gọi cùng lúc; các lần chạy chia lượt công bằng giữa người dùng.",
     queuePosition: (n: number) => (n === 1 ? "Chạy tiếp theo" : `Vị trí ${n} trong hàng đợi`),
     history: "Lịch sử",
     runN: (id: number) => `Lần chạy #${id}`,

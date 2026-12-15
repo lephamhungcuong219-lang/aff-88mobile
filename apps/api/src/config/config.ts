@@ -17,7 +17,8 @@ export interface AppConfig {
   mediaRoot: string;
   jobsRoot: string;
   /**
-   * Số run chạy cùng lúc (mặc định 1; 0 = tạm dừng hàng đợi). Admin đổi được lúc đang chạy (app_settings
+   * Số task CPU (bước ffmpeg / OpenCV) chạy cùng lúc (mặc định 1; 0 = tạm dừng hàng đợi). Bước chờ AI / mạng không
+   * tính vào đây. Admin đổi được lúc đang chạy (app_settings
    * `pipelineConcurrency`), giá trị này chỉ là mặc định khi admin chưa đặt.
    */
   concurrency: number;
@@ -27,8 +28,12 @@ export interface AppConfig {
   maxActiveRunsPerUser: number;
   /** Số lần tự chạy tiếp một run sau khi server khởi động lại giữa chừng; quá số này thì đánh dấu gián đoạn. */
   maxAutoResume: number;
-  /** Số luồng ffmpeg mỗi run (0 = tự chia: số lõi CPU / số run chạy cùng lúc). */
+  /** Số luồng ffmpeg mỗi task CPU (0 = tự chia: số lõi CPU / số task CPU cùng lúc). */
   ffmpegThreads: number;
+  /** Số run được nhận chạy cùng lúc tối đa (PIPELINE_MAX_RUNS). Giới hạn thật nằm ở suất CPU / dịch vụ. */
+  maxRuns: number;
+  /** Số lần gọi cùng lúc của mỗi dịch vụ chờ mạng (không tính vào suất CPU). */
+  slotLimits: { gemini: number; apify: number; download: number };
   /** Giới hạn số request theo IP (RATE_LIMIT=0 để tắt, ví dụ khi chạy e2e). */
   rateLimit: boolean;
   alerts: {
@@ -152,6 +157,12 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     maxActiveRunsPerUser: int(env.MAX_ACTIVE_RUNS_PER_USER, 2),
     maxAutoResume: count(env.PIPELINE_MAX_AUTO_RESUME, 2),
     ffmpegThreads: count(env.FFMPEG_THREADS, 0),
+    maxRuns: Math.max(1, int(env.PIPELINE_MAX_RUNS, 10)),
+    slotLimits: {
+      gemini: Math.max(1, int(env.GEMINI_CONCURRENCY, 8)),
+      apify: Math.max(1, int(env.APIFY_CONCURRENCY, 4)),
+      download: Math.max(1, int(env.DOWNLOAD_CONCURRENCY, 4)),
+    },
     rateLimit: onByDefault(env.RATE_LIMIT),
     alerts: {
       env: env.ALERT_ENV?.trim() || (flag(env.STAGING_TOOLS) ? "staging" : "production"),

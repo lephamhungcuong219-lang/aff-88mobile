@@ -47,7 +47,11 @@ const picked = process.argv.slice(2).filter((a) => a !== "--");
 const files = picked.length ? picked : readdirSync(dir).filter((f) => f.endsWith(".test.js")).map((f) => path.join(dir, f));
 if (!existsSync(dir) || !files.length) throw new Error("Không có file test");
 // từng file một: các file dùng chung khoá hàng đợi (advisory lock) của cùng database
-const run = spawnSync(process.execPath, ["--enable-source-maps", "--test", "--test-concurrency=1", ...files], {
+// TEST_COVERAGE=1 (pnpm test:coverage): đo coverage của mã nguồn (src/, theo source map về file .ts)
+const coverage = process.env.TEST_COVERAGE
+  ? ["--experimental-test-coverage", "--test-coverage-include=**/src/**", "--test-coverage-exclude=**/test/**", "--test-coverage-exclude=**/node_modules/**"]
+  : [];
+const run = spawnSync(process.execPath, ["--enable-source-maps", "--test", "--test-concurrency=1", ...coverage, ...files], {
   cwd: root,
   stdio: "inherit",
   env: { ...process.env, TEST_DATABASE_URL: url },

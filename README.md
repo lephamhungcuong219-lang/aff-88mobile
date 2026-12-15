@@ -30,7 +30,7 @@ Cả hai build từ thư mục gốc repo; `docker compose` làm việc này.
    - `DATABASE_URL`, `APP_SECRET`, `ADMIN_TOKEN`, `SEPAY_WEBHOOK_APIKEY`
    - **để trống `STAGING_TOOLS`** (bật thì ai cũng đăng nhập dev và mô phỏng thanh toán được)
    - kênh cảnh báo: `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` hoặc `ALERT_WEBHOOK_URL`
-   - số run chạy cùng lúc `PIPELINE_CONCURRENCY` (xem "Cỡ máy")
+   - số task CPU cùng lúc `PIPELINE_CONCURRENCY` (xem "Cỡ máy")
 3. Migration (API cũng tự chạy lúc khởi động; chạy trước để thấy kết quả):
    ```bash
    docker compose build api
@@ -45,10 +45,23 @@ Cả hai build từ thư mục gốc repo; `docker compose` làm việc này.
 chạy tiếp từ bước dở, tối đa `PIPELINE_MAX_AUTO_RESUME` (2) lần; quá số lần đó thì đánh dấu gián đoạn (không trừ tiền)
 và báo admin. Chỉ một server giữ hàng đợi (khoá trong Postgres); server thứ hai chỉ phục vụ API.
 
-**Cỡ máy.** Một run dùng hết số lõi được chia khi mã hoá video và cần ~2,5 GB RAM lúc ghép video 4K. Các bước chờ
-Apify / Gemini / đọc lời thoại gần như không tốn CPU. Số run chạy cùng lúc gợi ý = min(RAM ÷ 2,5 GB ; số lõi ÷ 4),
-ví dụ 8 lõi / 16 GB → 2. Đổi ngay ở admin → Hệ thống (0 = tạm dừng). Mỗi run được chia `số lõi ÷ số run cùng lúc`
-luồng ffmpeg (`FFMPEG_THREADS` để đặt cố định).
+**Xếp lịch theo task.** Hàng đợi không giữ CPU cho cả run. Mỗi bước (task) xin suất của tài nguyên nó cần, rồi trả
+ngay khi xong:
+- bước CPU (cắt cảnh, nén, dò caption, ghép video, ghép thoại: ffmpeg / OpenCV) dùng suất CPU = `PIPELINE_CONCURRENCY`;
+- bước chờ mạng dùng suất riêng của dịch vụ, không chiếm CPU: Gemini (`GEMINI_CONCURRENCY`), Apify
+  (`APIFY_CONCURRENCY`), tải video (`DOWNLOAD_CONCURRENCY`). Video HEVC được mã hoá lại ở bước cắt cảnh, nên bước
+  tải chỉ chờ mạng.
+- Suất cấp xoay vòng giữa người dùng. Ai đang giữ ít suất hơn hoặc lâu chưa được cấp thì đi trước. Ví dụ 1 suất,
+  A gửi 3 task rồi B gửi 1: thứ tự chạy A1 B1 A2 A3. Trong một người, run cũ hơn chạy trước.
+- Server nhận tối đa `PIPELINE_MAX_RUNS` run cùng lúc. Người dùng thấy "Chờ CPU · vị trí N" ở bước đang chờ. Admin →
+  Hệ thống liệt kê task đang chạy và đang chờ của từng suất.
+- Suất nằm trong bộ nhớ của server giữ hàng đợi: các bước của một run chạy trên server đó. Chưa chia task CPU cho
+  nhiều máy. Vị trí chờ từng bước và bảng suất ở admin chỉ có trên server giữ hàng đợi: nếu chạy thêm server chỉ
+  phục vụ API, cho trang web gọi API của server giữ hàng đợi.
+
+**Cỡ máy.** Một task CPU dùng hết số lõi được chia khi mã hoá video và cần ~2,5 GB RAM lúc ghép video 4K. Số task
+CPU cùng lúc gợi ý = min(RAM ÷ 2,5 GB ; số lõi ÷ 4), ví dụ 8 lõi / 16 GB → 2. Đổi ngay ở admin → Hệ thống (0 = tạm
+dừng). Mỗi task được chia `số lõi ÷ số task CPU cùng lúc` luồng ffmpeg (`FFMPEG_THREADS` để đặt cố định).
 
 **Theo dõi lỗi.**
 - Admin → Hệ thống liệt kê sự cố: lỗi API 5xx, run lỗi do hệ thống, ổ đĩa sắp đầy, hàng đợi chờ quá

@@ -354,4 +354,8 @@ export const MIGRATIONS: string[] = [
   create unique index system_events_open_idx on system_events (fingerprint) where resolved_at is null;
   create index system_events_last_idx on system_events (last_at desc);
   `,
+  // 16: xếp lịch theo task (bước) thay vì theo run: bước đang chờ suất tài nguyên (CPU, Gemini…)
+  `
+  alter table run_steps add column waiting_for text;
+  `,
 ];

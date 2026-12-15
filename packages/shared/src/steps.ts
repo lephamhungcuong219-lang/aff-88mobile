@@ -3,18 +3,34 @@
  * Tên hiển thị giữ như các node trong workflow n8n cũ (flows/88mobile_core.json).
  */
 export const STEPS = [
-  { key: "make_dir", label: "Tạo thư mục lưu trữ" },
-  { key: "fetch_info", label: "Lấy thông tin video" },
-  { key: "download_media", label: "Tải video" },
-  { key: "split_video", label: "Cắt cảnh trong video" },
-  { key: "compress_clips", label: "Nén cảnh và chuẩn bị thông tin" },
-  { key: "gemini_reorder", label: "Nấu các cảnh" },
-  { key: "remove_captions", label: "Dò caption của clips" },
-  { key: "render_videos", label: "Ghép các clips đã nấu thành video" },
-  { key: "gemini_voiceover", label: "Chuẩn bị nội dung thoại" },
-  { key: "gemini_tts", label: "Tạo thoại đè" },
-  { key: "compose_videos", label: "Ghép thoại vào video và hoàn tất" },
+  { key: "make_dir", label: "Tạo thư mục lưu trữ", resource: "light" },
+  { key: "fetch_info", label: "Lấy thông tin video", resource: "apify" },
+  { key: "download_media", label: "Tải video", resource: "download" },
+  { key: "split_video", label: "Cắt cảnh trong video", resource: "cpu" },
+  { key: "compress_clips", label: "Nén cảnh và chuẩn bị thông tin", resource: "cpu" },
+  { key: "gemini_reorder", label: "Nấu các cảnh", resource: "gemini" },
+  { key: "remove_captions", label: "Dò caption của clips", resource: "cpu" },
+  { key: "render_videos", label: "Ghép các clips đã nấu thành video", resource: "cpu" },
+  { key: "gemini_voiceover", label: "Chuẩn bị nội dung thoại", resource: "gemini" },
+  { key: "gemini_tts", label: "Tạo thoại đè", resource: "gemini" },
+  { key: "compose_videos", label: "Ghép thoại vào video và hoàn tất", resource: "cpu" },
 ] as const;
+
+/**
+ * Tài nguyên mỗi bước cần (xếp lịch theo task, không theo run):
+ * - cpu: ffmpeg / OpenCV, chiếm một suất CPU (số suất = "số task CPU cùng lúc" ở admin → Hệ thống).
+ * - gemini / apify / download: chủ yếu chờ mạng, không tính vào suất CPU; giới hạn số lần gọi cùng lúc theo dịch vụ.
+ *   gemini_reorder / gemini_tts có gọi ffmpeg nhưng chỉ vài giây (tách âm thanh, đổi tốc độ một đoạn thoại).
+ * - light: việc nhỏ (tạo thư mục), chạy ngay.
+ */
+export type StepResource = (typeof STEPS)[number]["resource"];
+/** Tài nguyên có giới hạn số task cùng lúc. */
+export type SlotResource = Exclude<StepResource, "light">;
+export const SLOT_RESOURCES: readonly SlotResource[] = ["cpu", "gemini", "apify", "download"];
+
+export function stepResource(key: string): StepResource {
+  return STEPS.find((s) => s.key === key)?.resource ?? "light";
+}
 
 export type StepKey = (typeof STEPS)[number]["key"];
 

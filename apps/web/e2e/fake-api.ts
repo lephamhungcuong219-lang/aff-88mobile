@@ -58,6 +58,8 @@ export interface FakeOptions {
   rateLimited?: boolean;
   /** Có sẵn run 109 đang chờ trong hàng đợi (vị trí `queuePosition`). */
   queuedRun?: boolean;
+  /** Có sẵn run 110 đang chạy, bước "Cắt cảnh" đang chờ suất CPU (vị trí `queuePosition`). */
+  cpuWaitingRun?: boolean;
 }
 
 type FakeFeedback = FeedbackDto & { userId: number; context: Record<string, unknown> };
@@ -136,6 +138,13 @@ export class FakeApi {
     own.detail.errorCode = "E_AUTH";
     this.runs.set(108, own);
     if (opts.queuedRun) this.runs.set(109, fakeRun(109, "queued", []));
+    if (opts.cpuWaitingRun) {
+      const r = fakeRun(110, "running", []);
+      const split = r.detail.steps.find((s) => s.key === "split_video")!;
+      Object.assign(split, { status: "pending", startedAt: null, waitingFor: "cpu" });
+      r.detail.currentStep = "split_video";
+      this.runs.set(110, r);
+    }
     if (opts.seedFeedback) this.seed();
   }
 
@@ -153,6 +162,21 @@ export class FakeApi {
         queued: runs.filter((d) => d.status === "queued").map(dto),
         maxActiveRunsPerUser: 2,
         ffmpegThreads: 8,
+        maxRuns: 30,
+        pools: [
+          {
+            resource: "cpu",
+            capacity: this.concurrency ?? 1,
+            running: [{ runId: 105, userId: 1, step: "split_video", resource: "cpu", since: NOW, position: null }],
+            waiting: [
+              { runId: 110, userId: 2, step: "split_video", resource: "cpu", since: NOW, position: 1 },
+              { runId: 106, userId: 1, step: "render_videos", resource: "cpu", since: NOW, position: 2 },
+            ],
+          },
+          { resource: "gemini", capacity: 8, running: [], waiting: [] },
+          { resource: "apify", capacity: 4, running: [], waiting: [] },
+          { resource: "download", capacity: 4, running: [], waiting: [] },
+        ],
       },
       host: { cpus: 8, loadAvg: [1.2, 0.9, 0.7], memTotalBytes: 16 * 2 ** 30, memFreeBytes: 9 * 2 ** 30, diskFreeBytes: 120 * 2 ** 30, diskTotalBytes: 200 * 2 ** 30, uptimeS: 3 * 86400 + 4 * 3600 },
       recommendedConcurrency: 2,
@@ -466,7 +490,15 @@ export class FakeApi {
       const d = found.detail;
       switch (m[2]) {
         case "queue":
-          return json({ queue: d.status === "queued" ? { position: this.queuePosition, running: 1, concurrency: this.concurrency ?? 1 } : null });
+          const waiting = d.steps.find((s) => s.waitingFor);
+          return json({
+            queue:
+              d.status === "queued"
+                ? { kind: "run", position: this.queuePosition }
+                : waiting
+                  ? { kind: "step", step: waiting.key, resource: waiting.waitingFor, position: this.queuePosition }
+                  : null,
+          });
         case "events":
           return { status: 200, contentType: "text/event-stream", body: `data: ${JSON.stringify({ type: "snapshot", run: d })}\n\n` };
         case "videos":
@@ -570,6 +602,7 @@ function step(key: string, order: number, status: StepStatus): RunStepDto {
     progress: null,
     lastLog: null,
     attempts: null,
+    waitingFor: null,
   };
 }
 

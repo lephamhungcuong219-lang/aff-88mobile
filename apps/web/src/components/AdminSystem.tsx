@@ -5,7 +5,7 @@
  * sự kiện hệ thống (lỗi 5xx, run lỗi do hệ thống, ổ đầy, hàng đợi chờ lâu, trần chi phí key Acme) và kênh cảnh báo.
  */
 import { useCallback, useEffect, useState } from "react";
-import { stepLabel, isStepKey, type SystemEventListDto, type SystemStatusDto } from "@media/shared";
+import { stepLabel, isStepKey, type SlotPoolDto, type SystemEventListDto, type SystemStatusDto } from "@media/shared";
 import { request } from "@/client/api";
 import { fileSize } from "@/lib/format";
 
@@ -73,9 +73,9 @@ export function SystemTab({ run, openUser }: { run: Runner; openUser: (id: numbe
         </div>
         <div className="adm__row">
           <label>
-            Số run chạy cùng lúc{" "}
+            Số task CPU cùng lúc{" "}
             <input
-              aria-label="Số run chạy cùng lúc"
+              aria-label="Số task CPU cùng lúc"
               inputMode="numeric"
               style={{ width: 64 }}
               value={concurrency ?? String(q.concurrency)}
@@ -97,10 +97,12 @@ export function SystemTab({ run, openUser }: { run: Runner; openUser: (id: numbe
           </button>
         </div>
         <p className="adm__muted">
-          Gợi ý cho máy này: <b>{status.recommendedConcurrency}</b> run cùng lúc ({h.cpus} lõi, {fileSize(h.memTotalBytes)} RAM; mỗi run cần ~2,5 GB RAM lúc ghép video
-          4K và dùng hết số lõi được chia lúc mã hoá video). Mỗi run đang dùng {q.ffmpegThreads} luồng ffmpeg. Mỗi tài khoản tối đa {q.maxActiveRunsPerUser} lần
-          chạy chưa xong (đặt mức riêng ở trang người dùng).
+          Task CPU = một bước dựng video (ffmpeg, OpenCV) của một run. Bước gọi AI / tải video không chiếm suất CPU, chỉ bị giới hạn số lần gọi
+          cùng lúc của từng dịch vụ. Gợi ý cho máy này: <b>{status.recommendedConcurrency}</b> task CPU cùng lúc ({h.cpus} lõi,{" "}
+          {fileSize(h.memTotalBytes)} RAM; mỗi task cần ~2,5 GB RAM lúc ghép video 4K). Mỗi task đang dùng {q.ffmpegThreads} luồng ffmpeg. Nhận tối đa{" "}
+          {q.maxRuns} run cùng lúc; mỗi tài khoản tối đa {q.maxActiveRunsPerUser} lần chạy chưa xong (đặt mức riêng ở trang người dùng).
         </p>
+        <Pools pools={q.pools} openUser={openUser} />
         <table className="adm__table">
           <thead>
             <tr>
@@ -235,6 +237,66 @@ export function SystemTab({ run, openUser }: { run: Runner; openUser: (id: numbe
           </tbody>
         </table>
       </section>
+    </div>
+  );
+}
+
+const POOL_LABEL: Record<SlotPoolDto["resource"], string> = {
+  cpu: "CPU (ffmpeg, OpenCV)",
+  gemini: "Gemini",
+  apify: "Apify",
+  download: "Tải video",
+};
+
+/** Suất tài nguyên: task đang chạy và task đang chờ, theo đúng thứ tự sẽ được cấp suất (xoay vòng theo người dùng). */
+function Pools({ pools, openUser }: { pools: SlotPoolDto[]; openUser: (id: number) => void }) {
+  return (
+    <table className="adm__table" data-testid="adm-pools">
+      <thead>
+        <tr>
+          <th>Suất</th>
+          <th>Đang dùng</th>
+          <th>Đang chạy</th>
+          <th>Đang chờ (theo thứ tự)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {pools.map((p) => (
+          <tr key={p.resource}>
+            <td>{POOL_LABEL[p.resource]}</td>
+            <td>
+              {p.running.length} / {p.capacity}
+            </td>
+            <td>{p.running.length ? p.running.map((t) => <TaskChip key={`${t.runId}-${t.step}`} task={t} openUser={openUser} />) : "—"}</td>
+            <td>
+              {p.waiting.length
+                ? p.waiting.map((t) => <TaskChip key={`${t.runId}-${t.step}`} task={t} openUser={openUser} />)
+                : "—"}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+function TaskChip({ task, openUser }: { task: SlotPoolDto["running"][number]; openUser: (id: number) => void }) {
+  return (
+    <div>
+      {task.position !== null && <b>{task.position}. </b>}
+      <a href={`/runs/${task.runId}`} target="_blank" rel="noreferrer">
+        #{task.runId}
+      </a>{" "}
+      {isStepKey(task.step) ? stepLabel(task.step) : task.step}
+      {task.userId !== null && (
+        <>
+          {" · "}
+          <button type="button" className="link" onClick={() => openUser(task.userId!)}>
+            user #{task.userId}
+          </button>
+        </>
+      )}
+      <span className="adm__muted"> · {ago(task.since)}</span>
     </div>
   );
 }

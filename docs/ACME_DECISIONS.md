@@ -119,13 +119,14 @@ Cấp VIP tự động theo credit đã tiêu trong 30 ngày gần nhất; VIP P
 
 - Mỗi tài khoản có tối đa **2 lần chạy chưa xong** (đang chờ + đang chạy) cùng lúc. Đổi mặc định bằng `MAX_ACTIVE_RUNS_PER_USER`. Lần thứ 3 bị từ chối với lỗi `E_TOO_MANY_RUNS`, không giữ chỗ credit.
 - Mức riêng cho từng tài khoản: cột `users.max_active_runs`, đặt ở admin → Người dùng → "Số lần chạy cùng lúc" (1–50). Để trống thì dùng mặc định. Đây là chỗ cấu hình cho khách VIP / Enterprise khi bật.
-- Hàng đợi chung chia lượt công bằng: run của tài khoản đang có ít run chạy nhất được chạy trước, rồi đến run tạo sớm hơn.
-- Số run xử lý cùng lúc của cả server đổi được ngay ở admin → Hệ thống (0 = tạm dừng). Gợi ý theo máy: min(RAM ÷ 2,5 GB ; số lõi ÷ 4).
+- Hàng đợi chung chia lượt công bằng: run của tài khoản đang có ít run chạy nhất được nhận trước, rồi đến run tạo sớm hơn.
+- **Xếp lịch theo task (15/12):** suất máy giữ cho từng bước, không giữ cho cả run. Bước CPU (ffmpeg / OpenCV) dùng suất CPU. Bước chờ mạng (Gemini, Apify, tải video) dùng giới hạn riêng của từng dịch vụ và không chiếm CPU. Suất CPU cấp xoay vòng theo người dùng: 1 suất, A gửi 3 task rồi B gửi 1 thì chạy A1 B1 A2 A3. Video HEVC được mã hoá lại ở bước cắt cảnh, không ở bước tải.
+- Số task CPU cùng lúc của cả server đổi được ngay ở admin → Hệ thống (0 = tạm dừng). Gợi ý theo máy: min(RAM ÷ 2,5 GB ; số lõi ÷ 4).
 - Rate limit cơ bản theo IP: OTP 5 lần / 10 phút, đăng nhập admin 10 lần / 15 phút, tạo run 20 lần / 10 phút, mọi request 600 / phút. Vượt thì trả `E_TOO_MANY_REQUESTS`.
 
 **Kế hoạch mở rộng (chưa làm):**
 
-- **VIP** (theo mục trên): khi bật, tăng `max_active_runs` (ví dụ 3–5) và thêm nhóm suất máy riêng trong hàng đợi. Hàng đợi hiện đã chọn run theo thứ tự công bằng, nên chỉ cần thêm "nhóm" vào câu chọn.
+- **VIP** (theo mục trên): khi bật, tăng `max_active_runs` (ví dụ 3–5) và thêm trọng số / nhóm suất riêng trong bộ xếp lịch task (`apps/api/src/pipeline/fair-slots.ts`, đang xoay vòng đều giữa người dùng).
 - **Enterprise: liên hệ riêng, không tự đăng ký.** Mỗi hợp đồng cấu hình hạ tầng theo mức dùng thực của khách: số video mỗi ngày, giờ cao điểm, thời gian chờ cam kết.
   - Đặt `max_active_runs` theo hợp đồng.
   - Thêm máy xử lý riêng cho khách (một server worker với `PIPELINE_WORKER=1`, hoặc nhóm suất máy riêng khi hàng đợi có "nhóm").

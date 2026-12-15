@@ -4,17 +4,23 @@ import { expect, test } from "./support.ts";
 test.describe("Admin: Hệ thống", () => {
   test.use({ fake: { queuedRun: true } });
 
-  test("xem hàng đợi và máy chủ, đổi số run chạy cùng lúc, tạm dừng, về mặc định", async ({ page, api }) => {
+  test("xem hàng đợi và máy chủ, đổi số task CPU cùng lúc, tạm dừng, về mặc định", async ({ page, api }) => {
     await page.goto("/acmeemca/kratos#system");
     const sys = page.getByTestId("adm-system");
     await expect(sys).toContainText("Server này đang giữ hàng đợi");
-    await expect(sys).toContainText("Gợi ý cho máy này: 2 run cùng lúc");
-    await expect(sys.getByRole("link", { name: "#106" })).toBeVisible();
+    await expect(sys).toContainText("Gợi ý cho máy này: 2 task CPU cùng lúc");
+    // suất tài nguyên: task CPU đang chạy và đang chờ theo thứ tự xoay vòng
+    const pools = sys.getByTestId("adm-pools");
+    await expect(pools.getByRole("row", { name: /CPU \(ffmpeg, OpenCV\)/ })).toContainText("1 / 1");
+    await expect(pools).toContainText("1. #110 Cắt cảnh trong video");
+    await expect(pools).toContainText("2. #106 Ghép các clips đã nấu thành video");
+    await expect(pools.getByRole("row", { name: /Gemini/ })).toContainText("0 / 8");
+    await expect(sys.getByRole("link", { name: "#106" }).first()).toBeVisible();
     await expect(sys).toContainText("chạy tiếp 1 lần sau khi server khởi động lại");
     await expect(sys).toContainText("Chờ · vị trí 1");
     await expect(sys).toContainText("8 lõi");
 
-    const input = sys.getByLabel("Số run chạy cùng lúc");
+    const input = sys.getByLabel("Số task CPU cùng lúc");
     await expect(input).toHaveValue("1");
     await input.fill("3");
     await sys.getByRole("button", { name: "Lưu", exact: true }).click();

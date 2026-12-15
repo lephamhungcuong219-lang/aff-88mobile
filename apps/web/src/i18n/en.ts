@@ -294,6 +294,11 @@ const en = {
     "compose.report": () => "Writing the report",
   } as Record<string, (...args: string[]) => string>,
   run: {
+    waitingSlot: (resource: string, position: number | null) =>
+      `Waiting for ${({ cpu: "CPU", gemini: "Gemini", apify: "Apify", download: "a download slot" } as Record<string, string>)[resource] ?? resource}${position ? ` · #${position} in line` : ""}`,
+    waitingSlotNote:
+      "Video-building steps (ffmpeg, OpenCV) take turns on the processing machine, shared fairly between users; AI steps don't wait for CPU.",
+    waitingServiceNote: "This service limits how many calls run at once; runs take turns fairly between users.",
     queuePosition: (n: number) => (n === 1 ? "Next in line" : `Number ${n} in the queue`),
     history: "History",
     runN: (id: number) => `Run #${id}`,

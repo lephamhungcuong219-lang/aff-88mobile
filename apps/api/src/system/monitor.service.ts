@@ -74,12 +74,20 @@ export class MonitorService implements OnApplicationBootstrap, OnModuleDestroy {
       const [oldest] = await this.db.sql<{ id: string; waited_s: number }[]>`
         select id, extract(epoch from now() - created_at)::float as waited_s from runs
         where status = 'queued' order by id limit 1`;
-      const waitedMin = oldest ? oldest.waited_s / 60 : 0;
-      await flag(concurrency === 0 && !!oldest, "queue.paused", "warn",
-        "Hàng đợi đang tạm dừng (số run chạy cùng lúc = 0) trong khi có run đang chờ", { oldestRun: oldest ? Number(oldest.id) : null });
+      const runWaitMin = oldest ? oldest.waited_s / 60 : 0;
+      // bước chờ suất lâu nhất (CPU, Gemini…): run đã được nhận nhưng bước hiện tại chưa tới lượt
+      const task = this.pipeline.longestTaskWaitMin();
+      const waitedMin = Math.max(runWaitMin, task?.minutes ?? 0);
+      const what = task && task.minutes >= runWaitMin
+        ? `Một bước đã chờ suất ${task.resource === "cpu" ? "CPU" : task.resource} ${Math.round(task.minutes)} phút`
+        : `Run #${oldest?.id} đã chờ ${Math.round(runWaitMin)} phút trong hàng đợi`;
+      // tạm dừng: run chưa nhận đang chờ, hoặc run đã nhận đang kẹt ở bước CPU
+      const cpuWaiting = task?.resource === "cpu" || this.pipeline.pools.cpu.order().length > 0;
+      await flag(concurrency === 0 && (!!oldest || cpuWaiting), "queue.paused", "warn",
+        "Hàng đợi đang tạm dừng (số task CPU cùng lúc = 0) trong khi có run đang chờ", { oldestRun: oldest ? Number(oldest.id) : null, cpuWaiting });
       await flag(concurrency > 0 && waitedMin >= this.config.alerts.queueWaitMin, "queue.wait", "warn",
-        `Run #${oldest?.id} đã chờ ${Math.round(waitedMin)} phút trong hàng đợi: cân nhắc tăng số run chạy cùng lúc hoặc nâng máy`,
-        { oldestRun: oldest ? Number(oldest.id) : null, concurrency });
+        `${what}: cân nhắc tăng số task CPU cùng lúc hoặc nâng máy`,
+        { oldestRun: oldest ? Number(oldest.id) : null, concurrency, resource: task?.resource ?? null });
       await flag(this.config.pipelineWorker && !this.pipeline.leader, "pipeline.no_lock", "warn",
         "Server này không giữ được hàng đợi (có server khác đang chạy run?): run mới có thể không được xử lý");
 
@@ -110,6 +118,8 @@ export class MonitorService implements OnApplicationBootstrap, OnModuleDestroy {
         queued: queue.queued,
         maxActiveRunsPerUser: this.config.maxActiveRunsPerUser,
         ffmpegThreads: this.pipeline.ffmpegThreads(),
+        maxRuns: this.config.maxRuns,
+        pools: this.pipeline.poolsSnapshot(),
       },
       host: {
         cpus,

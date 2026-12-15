@@ -23,6 +23,7 @@ import {
   type RunListDto,
   type RunStatus,
   type StepKey,
+  type RunQueueDto,
 } from "@media/shared";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { BillingService } from "../billing/billing.service.js";
@@ -236,8 +237,8 @@ export class RunsService {
     return this.get(newId, owner);
   }
 
-  /** Vị trí trong hàng đợi của run đang chờ (null khi run không còn chờ). */
-  async queue(id: number, owner: number | null): Promise<{ position: number; running: number; concurrency: number } | null> {
+  /** Run đang chờ ở đâu: trong hàng đợi run, hoặc bước hiện tại đang chờ suất CPU / Gemini… (null: không chờ). */
+  async queue(id: number, owner: number | null): Promise<RunQueueDto | null> {
     await this.mustGet(id, owner);
     return this.pipeline.queuePosition(id);
   }

@@ -2,6 +2,8 @@
  * Vận hành: hàng đợi xử lý, sự kiện hệ thống (lỗi, cảnh báo), tình trạng máy chủ. Dùng cho trang admin → Hệ thống.
  */
 
+import type { SlotResource } from "./steps.js";
+
 export interface SystemEventDto {
   id: number;
   level: "error" | "warn";
@@ -37,12 +39,39 @@ export interface QueueRunDto {
   restarts: number;
 }
 
+/** Một task (một bước của một run) đang giữ hoặc đang chờ suất tài nguyên. */
+export interface QueueTaskDto {
+  runId: number;
+  userId: number | null;
+  step: string;
+  resource: SlotResource;
+  /** Lúc bắt đầu chờ (task đang chờ) hoặc lúc nhận suất (task đang chạy). */
+  since: string;
+  /** Vị trí trong hàng chờ của tài nguyên này (1 = chạy tiếp theo); null với task đang chạy. */
+  position: number | null;
+}
+
+export interface SlotPoolDto {
+  resource: SlotResource;
+  /** Số task cùng lúc tối đa. */
+  capacity: number;
+  running: QueueTaskDto[];
+  waiting: QueueTaskDto[];
+}
+
+/** Vị trí chờ của một run (GET /api/runs/:id/queue). */
+export type RunQueueDto =
+  /** Run chưa được nhận (đang chờ trong hàng đợi run). */
+  | { kind: "run"; position: number }
+  /** Run đang chạy, bước hiện tại đang chờ suất tài nguyên. */
+  | { kind: "step"; step: string; resource: SlotResource; position: number };
+
 export interface SystemStatusDto {
   queue: {
     /** Server này đang giữ hàng đợi (chỉ một server chạy run một lúc). */
     leader: boolean;
     worker: boolean;
-    /** Số run chạy cùng lúc đang áp dụng (0 = tạm dừng). */
+    /** Số task CPU (ffmpeg / OpenCV) chạy cùng lúc đang áp dụng (0 = tạm dừng). */
     concurrency: number;
     /** Mặc định từ biến môi trường PIPELINE_CONCURRENCY (khi admin chưa đặt). */
     concurrencyDefault: number;
@@ -50,8 +79,12 @@ export interface SystemStatusDto {
     queued: QueueRunDto[];
     /** Số lần chạy chưa xong tối đa mỗi tài khoản (mặc định, tài khoản có thể có mức riêng). */
     maxActiveRunsPerUser: number;
-    /** Số luồng ffmpeg mỗi run đang dùng. */
+    /** Số luồng ffmpeg mỗi task CPU đang dùng. */
     ffmpegThreads: number;
+    /** Số run được nhận chạy cùng lúc tối đa (PIPELINE_MAX_RUNS); suất CPU mới là giới hạn thật. */
+    maxRuns: number;
+    /** Suất tài nguyên: CPU (capacity = concurrency) và giới hạn gọi Gemini / Apify / tải video. */
+    pools: SlotPoolDto[];
   };
   host: {
     cpus: number;
@@ -62,7 +95,7 @@ export interface SystemStatusDto {
     diskTotalBytes: number | null;
     uptimeS: number;
   };
-  /** Gợi ý số run chạy cùng lúc theo phần cứng (RAM và số lõi). */
+  /** Gợi ý số task CPU chạy cùng lúc theo phần cứng (RAM và số lõi). */
   recommendedConcurrency: number;
 }
 

@@ -52,3 +52,19 @@ test.describe("hàng đợi", () => {
     expect(api.log).not.toContain("GET /api/runs/106/queue");
   });
 });
+
+test.describe("bước chờ suất CPU", () => {
+  test.use({ fake: { cpuWaitingRun: true } });
+
+  test("bước đang chờ CPU hiện vị trí trong hàng của CPU, cập nhật khi tới lượt", async ({ page, api }) => {
+    await page.goto("/runs/110");
+    // bước đang chờ được chọn sẵn, chi tiết giải thích vì sao chờ
+    await expect(page.getByTestId("step-waiting")).toContainText("Chờ CPU · vị trí 2");
+    await expect(page.getByTestId("step-waiting")).toContainText("bước gọi AI không phải chờ CPU");
+    await expect(page.getByRole("button", { name: /Cắt cảnh trong video/ })).toContainText("Chờ CPU · vị trí 2");
+    // run đã được nhận: không còn vị trí trong hàng đợi run
+    await expect(page.getByTestId("queue-position")).toHaveCount(0);
+    api.queuePosition = 1;
+    await expect(page.getByTestId("step-waiting")).toContainText("Chờ CPU · vị trí 1", { timeout: 15_000 });
+  });
+});

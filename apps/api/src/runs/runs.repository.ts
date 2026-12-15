@@ -19,6 +19,7 @@ import {
   type StepKey,
   type StepProgress,
   type StepStatus,
+  type SlotResource,
   type ErrorParams,
   GEMINI_STEPS,
   isGeminiStep,
@@ -80,6 +81,7 @@ interface StepRow {
   progress: StepProgress | null;
   last_log: string | null;
   attempts: number | null;
+  waiting_for: SlotResource | null;
 }
 
 export type RunPatch = Partial<{
@@ -110,6 +112,7 @@ export type StepPatch = Partial<{
   progress: StepProgress | null;
   lastLog: string | null;
   attempts: number | null;
+  waitingFor: SlotResource | null;
 }>;
 
 const RUN_COLUMNS: Record<keyof RunPatch, string> = {
@@ -140,6 +143,7 @@ const STEP_COLUMNS: Record<keyof StepPatch, string> = {
   progress: "progress",
   lastLog: "last_log",
   attempts: "attempts",
+  waitingFor: "waiting_for",
 };
 
 const JSON_COLUMNS = new Set(["context", "result", "progress", "params", "error_params"]);
@@ -445,6 +449,7 @@ export class RunsRepository {
       progress: row.progress,
       lastLog: row.last_log,
       attempts: row.attempts ?? null,
+      waitingFor: row.waiting_for ?? null,
     };
   }
 }

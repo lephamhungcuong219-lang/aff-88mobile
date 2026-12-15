@@ -137,6 +137,9 @@ export class Client {
   patch<T = any>(url: string, body: unknown = {}) {
     return this.req<T>("PATCH", url, body);
   }
+  del<T = any>(url: string) {
+    return this.req<T>("DELETE", url);
+  }
 
   /** Đăng nhập dev (STAGING_TOOLS=1); trả về id tài khoản. */
   async login(email: string): Promise<number> {

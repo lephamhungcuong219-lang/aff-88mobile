@@ -8,9 +8,11 @@ import {
   PROFILE_SECRETS,
   REPORT_FILE_NAME,
   RETRY_LIMITS,
+  SLOT_RESOURCES,
   STEP_SECRETS,
   STEPS,
   isAiOutputError,
+  stepResource,
   isGeminiStep,
   secretLabel,
   type ParamValues,
@@ -24,6 +26,10 @@ import {
   type StepProgress,
   type ErrorParams,
   type QueueRunDto,
+  type QueueTaskDto,
+  type RunQueueDto,
+  type SlotPoolDto,
+  type SlotResource,
 } from "@media/shared";
 import { ApifyError, ApifyService } from "../apify/apify.service.js";
 import { BillingService } from "../billing/billing.service.js";
@@ -35,6 +41,7 @@ import { AlertsService } from "../system/alerts.service.js";
 import { AcmeKeysService, type KeyLease } from "../profiles/acme-keys.service.js";
 import { ProfilesService, type ProfileSecrets } from "../profiles/profiles.service.js";
 import { RunsRepository, type StepPatch } from "../runs/runs.repository.js";
+import { FairSlots, type SlotTask } from "./fair-slots.js";
 import { runProcess } from "./process-runner.js";
 import { jobPaths, paramEnv, scriptCommand } from "./step-commands.js";
 
@@ -61,11 +68,17 @@ interface StepOutcome {
 /**
  * Hàng đợi chạy run, từng bước theo thứ tự trong STEPS. Trạng thái lưu vào DB và đẩy realtime qua `events$` (SSE).
  *
+ * Xếp lịch theo task (bước), không theo run: run được nhận chạy (tối đa PIPELINE_MAX_RUNS cùng lúc), nhưng mỗi bước
+ * phải xin suất tài nguyên của nó (stepResource) trước khi chạy và trả ngay khi xong:
+ * - bước CPU (ffmpeg / OpenCV) dùng suất CPU, số suất = "số task CPU cùng lúc" (pipelineConcurrency);
+ * - bước chờ mạng (Gemini, Apify, tải video) dùng suất riêng của dịch vụ (GEMINI_CONCURRENCY…), không chiếm CPU.
+ * Suất cấp theo thứ tự công bằng giữa người dùng (fair-slots.ts). Một run đang chờ Gemini không giữ suất CPU nào.
+ *
  * Hàng đợi nằm trong DB (runs.status = queued), không nằm trong bộ nhớ: server khởi động lại không mất run nào.
  * - Chỉ một server chạy run một lúc: server nào giữ được khoá advisory QUEUE_LOCK_KEY thì chạy (server khác chỉ
  *   phục vụ API, run mới vẫn vào hàng đợi trong DB).
  * - Chọn run tiếp theo công bằng: ưu tiên tài khoản đang có ít run chạy nhất, rồi tới run tạo sớm nhất.
- * - Số run chạy cùng lúc: admin đổi được lúc đang chạy (app_settings pipelineConcurrency), 0 = tạm dừng.
+ * - Số task CPU cùng lúc: admin đổi được lúc đang chạy (app_settings pipelineConcurrency), 0 = tạm dừng.
  * - Tắt server bình thường (deploy): run đang chạy dừng bước hiện tại và quay về hàng đợi, khởi động lên chạy tiếp
  *   từ chính bước đó. Server chết đột ngột: lúc khởi động, run "running" mồ côi cũng được chạy tiếp từ bước dở,
  *   tối đa PIPELINE_MAX_AUTO_RESUME lần (phòng run làm sập server lặp lại), quá thì đánh dấu gián đoạn.
@@ -83,8 +96,10 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
   private leadTimer: NodeJS.Timeout | null = null;
   private pumping = false;
   private pumpAgain = false;
-  /** Số run chạy cùng lúc đang áp dụng (đọc lại từ app_settings mỗi lần xem hàng đợi). */
+  /** Số task CPU cùng lúc đang áp dụng (đọc lại từ app_settings mỗi lần xem hàng đợi). */
   private concurrencyNow: number;
+  /** Suất tài nguyên cho các bước: CPU và các dịch vụ chờ mạng. */
+  readonly pools: Record<SlotResource, FairSlots>;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
@@ -99,6 +114,12 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     private readonly alerts: AlertsService,
   ) {
     this.concurrencyNow = config.concurrency;
+    this.pools = {
+      cpu: new FairSlots(config.concurrency),
+      gemini: new FairSlots(config.slotLimits.gemini),
+      apify: new FairSlots(config.slotLimits.apify),
+      download: new FairSlots(config.slotLimits.download),
+    };
   }
 
   async onApplicationBootstrap(): Promise<void> {
@@ -177,12 +198,17 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
    * Run "queued" không cần làm gì: vẫn nằm trong hàng đợi.
    */
   private async recover(): Promise<void> {
+    // Run vẫn đang chạy trên chính server này (mất khoá rồi giữ lại được) không phải mồ côi: để nguyên.
+    const here = [...this.active.keys()];
+    // suất tài nguyên nằm trong bộ nhớ: dấu "đang chờ suất" của run không chạy ở đây là dấu cũ do server sập
+    await this.db.sql`update run_steps set waiting_for = null where waiting_for is not null and not (run_id = any(${here}::bigint[]))`;
     const orphans = await this.db.sql<{ id: string; restarts: number; user_id: string | null }[]>`
       select id, restarts, user_id from runs where status = 'running' order by id`;
     const resumed: number[] = [];
     const interrupted: number[] = [];
     for (const row of orphans) {
       const id = Number(row.id);
+      if (this.active.has(id)) continue;
       if (row.restarts >= this.config.maxAutoResume) {
         await this.markInterrupted(id);
         interrupted.push(id);
@@ -210,6 +236,7 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
         exit_code = null, error_code = null, error_params = null, error_message = null, progress = null,
         last_log = 'Server khởi động lại giữa chừng: bước này sẽ chạy lại'
       where run_id = ${runId} and status in ('running', 'cancelled')`;
+    await this.db.sql`update run_steps set waiting_for = null where run_id = ${runId} and waiting_for is not null`;
   }
 
   private async markInterrupted(id: number): Promise<void> {
@@ -325,12 +352,53 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     return { running: rows.filter((r) => r.status === "running").map(dto), queued: rows.filter((r) => r.status === "queued").map(dto) };
   }
 
-  /** Vị trí trong hàng đợi (1 = sẽ chạy tiếp theo) của run đang chờ; null nếu không đang chờ. */
-  async queuePosition(runId: number): Promise<{ position: number; running: number; concurrency: number } | null> {
-    const { running, queued } = await this.snapshot();
+  /**
+   * Run đang chờ ở đâu: chưa được nhận (vị trí trong hàng đợi run), hoặc bước hiện tại đang chờ suất tài nguyên
+   * (vị trí trong hàng của CPU / Gemini…). null: không chờ gì (đang chạy hoặc đã xong).
+   */
+  async queuePosition(runId: number): Promise<RunQueueDto | null> {
+    for (const resource of SLOT_RESOURCES) {
+      const pool = this.pools[resource];
+      const position = pool.position(runId);
+      if (position !== null) {
+        const step = pool.order().find((t) => t.runId === runId)!.step;
+        return { kind: "step", step, resource, position };
+      }
+    }
+    const { queued } = await this.snapshot();
     const index = queued.findIndex((r) => r.id === runId);
-    if (index < 0) return null;
-    return { position: index + 1, running: running.length, concurrency: this.concurrencyNow };
+    return index < 0 ? null : { kind: "run", position: index + 1 };
+  }
+
+  /** Suất tài nguyên: task đang chạy và đang chờ (theo thứ tự sẽ được cấp), cho trang admin. */
+  poolsSnapshot(): SlotPoolDto[] {
+    const dto = (resource: SlotResource, t: SlotTask, position: number | null): QueueTaskDto => ({
+      runId: t.runId,
+      userId: t.userId,
+      step: t.step,
+      resource,
+      since: new Date(t.since).toISOString(),
+      position,
+    });
+    return SLOT_RESOURCES.map((resource) => {
+      const pool = this.pools[resource];
+      return {
+        resource,
+        capacity: pool.capacity,
+        running: pool.running().map((t) => dto(resource, t, null)),
+        waiting: pool.order().map((t, i) => dto(resource, t, i + 1)),
+      };
+    });
+  }
+
+  /** Task (bước) đang chờ suất lâu nhất, tính bằng phút (cảnh báo hàng chờ lâu). */
+  longestTaskWaitMin(): { resource: SlotResource; minutes: number } | null {
+    let worst: { resource: SlotResource; minutes: number } | null = null;
+    for (const resource of SLOT_RESOURCES) {
+      const minutes = this.pools[resource].oldestWaitMs() / 60_000;
+      if (minutes > 0 && (!worst || minutes > worst.minutes)) worst = { resource, minutes };
+    }
+    return worst;
   }
 
   /** Chọn và chạy run tiếp theo tới khi đủ số run chạy cùng lúc. Gọi chồng nhau thì gộp lại thành một lượt nữa. */
@@ -345,7 +413,9 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
       do {
         this.pumpAgain = false;
         this.concurrencyNow = await this.concurrency();
-        while (this.leader && !this.shuttingDown && this.active.size < this.concurrencyNow) {
+        this.pools.cpu.setCapacity(this.concurrencyNow);
+        // nhận run (0 suất CPU = tạm dừng: không nhận run mới); giới hạn thật là suất của từng bước
+        while (this.leader && !this.shuttingDown && this.concurrencyNow > 0 && this.active.size < this.config.maxRuns) {
           const busy = [...this.active.keys()];
           // công bằng: tài khoản đang có ít run chạy nhất trước, rồi tới run tạo sớm nhất
           const [next] = await this.db.sql<{ id: string; user_id: string | null }[]>`
@@ -418,11 +488,17 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
         break;
       }
       const key = step.step_key;
-      const stepStart = new Date();
-      await this.runs.updateStep(runId, key, { status: "running", startedAt: stepStart });
       await this.runs.updateRun(runId, { currentStep: key });
-      await this.emitStep(runId, key);
       await this.emitRun(runId);
+      // bước chỉ thật sự bắt đầu khi đã nhận suất tài nguyên (có thể phải chờ trong hàng của CPU / Gemini…)
+      let stepStart: Date | null = null;
+      const begin = async () => {
+        if (stepStart) return;
+        stepStart = new Date();
+        await this.runs.updateStep(runId, key, { status: "running", startedAt: stepStart });
+        await this.emitStep(runId, key);
+      };
+      const task = { runId, userId: row.user_id ? Number(row.user_id) : null, step: key };
 
       const logFile = path.join(logsDir, `${runId}-${String(step.step_order + 1).padStart(2, "0")}-${key}.log`);
       let outcome!: StepOutcome;
@@ -436,9 +512,11 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
       for (;;) {
         // Key của Acme: lỗi do key (hỏng / hết hạn mức) thì đổi sang key khác trong kho rồi chạy lại bước này
         for (;;) {
-          const effective = profile?.pool ? await this.withAcmeKeys(profile, key, leases, tried, logFile) : profile;
           const mode = salvaging ? "salvage" : resume ? "continue" : "fresh";
-          outcome = await this.runStep(runId, key, { jobId, context, params, profile: effective, logFile, signal, mode });
+          outcome = await this.inSlot(task, signal, begin, async () => {
+            const effective = profile?.pool ? await this.withAcmeKeys(profile, key, leases, tried, logFile) : profile;
+            return this.runStep(runId, key, { jobId, context, params, profile: effective, logFile, signal, mode });
+          });
           if (outcome.ok || outcome.cancelled || !profile?.pool || signal.aborted) break;
           const needed = STEP_SECRETS[key];
           const lease = needed ? leases.get(needed) : undefined;
@@ -471,7 +549,7 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
         attempts: salvaging ? 0 : gemini ? attempts : null,
         status: outcome.ok ? "success" : outcome.cancelled ? "cancelled" : "failed",
         finishedAt,
-        durationMs: finishedAt.getTime() - stepStart.getTime(),
+        durationMs: stepStart ? finishedAt.getTime() - (stepStart as Date).getTime() : null,
       });
       await this.emitStep(runId, key);
 
@@ -523,6 +601,45 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     await this.finalize(runId, jobId);
     await this.emitRun(runId);
     this.logger.log(`Run ${runId}: ${failed ? `lỗi ở ${failed.step} (${failed.code ?? "?"})` : cancelled ? "đã huỷ" : "xong"}`);
+  }
+
+  /**
+   * Chạy `fn` khi đã có suất tài nguyên của bước (bước "light" chạy ngay). Phải chờ thì ghi `waiting_for` để giao diện
+   * hiện "đang chờ CPU…". Bị huỷ / tắt server khi đang chờ: trả kết quả "đã huỷ" (chưa chạy gì).
+   */
+  private async inSlot(
+    task: { runId: number; userId: number | null; step: StepKey },
+    signal: AbortSignal,
+    begin: () => Promise<void>,
+    fn: () => Promise<StepOutcome>,
+  ): Promise<StepOutcome> {
+    const resource = stepResource(task.step);
+    if (resource === "light") {
+      await begin();
+      return fn();
+    }
+    const pool = this.pools[resource];
+    let release = pool.tryAcquire(task);
+    let waited = false;
+    if (!release) {
+      await this.runs.updateStep(task.runId, task.step, { waitingFor: resource });
+      await this.emitStep(task.runId, task.step);
+      try {
+        release = await pool.acquire(task, signal);
+      } catch {
+        await this.runs.updateStep(task.runId, task.step, { waitingFor: null });
+        return { ok: false, cancelled: true, patch: { errorMessage: "Đã huỷ" } };
+      }
+      waited = true;
+    }
+    // từ đây đã giữ suất: mọi lỗi (kể cả lỗi database) đều phải trả suất, không thì mất suất tới khi khởi động lại
+    try {
+      if (waited) await this.runs.updateStep(task.runId, task.step, { waitingFor: null });
+      await begin();
+      return await fn();
+    } finally {
+      release();
+    }
   }
 
   private async runStep(

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { errorKind, isGeminiStep, lighterParams, PARAMS, runsLeft, STEPS, type GuideKey, type ParamValues, type RunDetailDto, type RunStepDto, type StepKey } from "@media/shared";
+import { errorKind, isGeminiStep, lighterParams, PARAMS, runsLeft, STEPS, type GuideKey, type ParamValues, type RunDetailDto, type RunQueueDto, type RunStepDto, type StepKey } from "@media/shared";
 import { api, ApiError } from "@/client/api";
 import { useNow, type LogLine } from "@/client/hooks";
 import { rememberRun } from "@/client/run-cache";
@@ -76,10 +76,14 @@ export function RunPage({ id }: { id: number }) {
     if (!run) return null;
     if (picked) return picked;
     const running = run.steps.find((s) => s.status === "running");
+    const waiting = run.steps.find((s) => s.waitingFor);
     const failed = run.steps.find((s) => s.status === "failed" || s.status === "cancelled");
     const last = [...run.steps].reverse().find(isDone);
-    return (running ?? failed ?? last ?? run.steps[0])?.key ?? null;
+    return (running ?? waiting ?? failed ?? last ?? run.steps[0])?.key ?? null;
   }, [run, picked]);
+  // khoá hỏi lại: run đang chờ trong hàng đợi run, hoặc bước nào đang chờ suất gì (đổi bước thì hỏi lại ngay)
+  const waitingStep = run?.steps.find((s) => s.waitingFor);
+  const queue = useRunQueue(id, run?.status === "queued" ? "run" : waitingStep ? `${waitingStep.key}:${waitingStep.waitingFor}` : null);
 
   if (error) {
     return (
@@ -245,7 +249,7 @@ export function RunPage({ id }: { id: number }) {
           )
         )}
 
-        <Summary run={run} account={account} elapsed={elapsed} doneCount={doneCount} />
+        <Summary run={run} account={account} elapsed={elapsed} doneCount={doneCount} queue={queue} />
 
         {active && (
           <div className="banner">
@@ -313,11 +317,12 @@ export function RunPage({ id }: { id: number }) {
           </div>
         )}
 
-        <Workflow run={run} selected={step.key} onSelect={setPicked} now={now} />
+        <Workflow run={run} selected={step.key} onSelect={setPicked} now={now} queue={queue} />
 
         <StepDetail
           run={run}
           step={step}
+          queue={queue}
           live={logs[step.key] ?? []}
           now={now}
           busy={busy}
@@ -346,17 +351,21 @@ export function RunPage({ id }: { id: number }) {
 }
 
 /** Run đang chờ: hỏi vị trí trong hàng đợi mỗi 10 giây (vị trí đổi khi run khác chạy xong, không có sự kiện SSE). */
-function useQueuePosition(id: number, queued: boolean): number | null {
-  const [position, setPosition] = useState<number | null>(null);
+/**
+ * Run đang chờ ở đâu: trong hàng đợi run, hoặc bước hiện tại đang chờ suất CPU / Gemini… Chỉ hỏi server khi run
+ * đang chờ (run "queued" hoặc có bước `waitingFor`), 10 giây một lần.
+ */
+function useRunQueue(id: number, waiting: string | null): RunQueueDto | null {
+  const [queue, setQueue] = useState<RunQueueDto | null>(null);
   useEffect(() => {
-    if (!queued) {
-      setPosition(null);
+    if (!waiting) {
+      setQueue(null);
       return;
     }
     let alive = true;
     const load = () =>
       api.queue(id).then(
-        (r) => alive && setPosition(r.queue?.position ?? null),
+        (r) => alive && setQueue(r.queue),
         () => undefined,
       );
     void load();
@@ -365,13 +374,13 @@ function useQueuePosition(id: number, queued: boolean): number | null {
       alive = false;
       clearInterval(timer);
     };
-  }, [id, queued]);
-  return position;
+  }, [id, waiting]);
+  return queue;
 }
 
-function Summary({ run, account, elapsed, doneCount }: { run: RunDetailDto; account: AccountState | null; elapsed: number | null; doneCount: number }) {
+function Summary({ run, account, elapsed, doneCount, queue }: { run: RunDetailDto; account: AccountState | null; elapsed: number | null; doneCount: number; queue: RunQueueDto | null }) {
   const t = useT();
-  const position = useQueuePosition(run.id, run.status === "queued");
+  const position = queue?.kind === "run" ? queue.position : null;
   const billing = run.billing;
   const keys = billing?.keyMode ?? "own";
   const price = priceFor(keys);
@@ -431,7 +440,7 @@ function nodeState(s: RunStepDto): string {
   return "is-waiting";
 }
 
-function Workflow({ run, selected, onSelect, now }: { run: RunDetailDto; selected: StepKey; onSelect: (k: StepKey) => void; now: number }) {
+function Workflow({ run, selected, onSelect, now, queue }: { run: RunDetailDto; selected: StepKey; onSelect: (k: StepKey) => void; now: number; queue: RunQueueDto | null }) {
   const t = useT();
   const doneCount = run.steps.filter(isDone).length;
   const limited = run.status !== "success";
@@ -525,7 +534,9 @@ function Workflow({ run, selected, onSelect, now }: { run: RunDetailDto; selecte
                         ? s.status === "reused"
                           ? t.status.step.reused
                           : duration(ms)
-                        : t.status.step[s.status]}
+                        : s.waitingFor
+                          ? t.run.waitingSlot(s.waitingFor, queue?.kind === "step" && queue.step === s.key ? queue.position : null)
+                          : t.status.step[s.status]}
                   </span>
                   {state === "is-running" && s.progress?.text && <span className="node__time">{progressNote(t, s.progress.text)}</span>}
                 </button>
@@ -541,6 +552,7 @@ function Workflow({ run, selected, onSelect, now }: { run: RunDetailDto; selecte
 function StepDetail(props: {
   run: RunDetailDto;
   step: RunStepDto;
+  queue: RunQueueDto | null;
   live: LogLine[];
   now: number;
   busy: boolean;
@@ -612,6 +624,12 @@ function StepDetail(props: {
               </button>
             )}
           </div>
+        )}
+        {step.waitingFor && (
+          <p className="detail__note" data-testid="step-waiting">
+            {t.run.waitingSlot(step.waitingFor, props.queue?.kind === "step" && props.queue.step === step.key ? props.queue.position : null)}.{" "}
+            {step.waitingFor === "cpu" ? t.run.waitingSlotNote : t.run.waitingServiceNote}
+          </p>
         )}
         {(step.attempts ?? 1) > 1 && <p className="detail__note">{t.run.autoRetried((step.attempts ?? 1) - 1)}</p>}
         {run.salvageStep === step.key && step.status !== "pending" && <p className="detail__note">{t.run.salvagedNote}</p>}
