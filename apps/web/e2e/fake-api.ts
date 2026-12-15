@@ -13,6 +13,8 @@ import {
   type RunStatus,
   type RunStepDto,
   type StepStatus,
+  type SystemEventDto,
+  type SystemStatusDto,
   type TopupOrderDto,
   type TxDto,
   type WalletDto,
@@ -50,6 +52,12 @@ export interface FakeOptions {
    * chủ không bị hướng dẫn chặn (welcome-tour.spec.ts bật lên).
    */
   welcome?: boolean;
+  /** Số lần chạy chưa xong (chờ + chạy) tối đa của tài khoản; không đặt = không giới hạn (các spec cũ). */
+  maxActiveRuns?: number;
+  /** POST /api/runs bị giới hạn request theo IP (429 E_TOO_MANY_REQUESTS). */
+  rateLimited?: boolean;
+  /** Có sẵn run 109 đang chờ trong hàng đợi (vị trí `queuePosition`). */
+  queuedRun?: boolean;
 }
 
 type FakeFeedback = FeedbackDto & { userId: number; context: Record<string, unknown> };
@@ -80,6 +88,20 @@ export class FakeApi {
   failFeedback = false;
   /** Mọi request đã nhận: "METHOD /path". */
   log: string[] = [];
+  maxActiveRuns: number | undefined;
+  rateLimited: boolean;
+  /** Vị trí của run đang chờ trong hàng đợi (GET /api/runs/:id/queue). */
+  queuePosition = 2;
+  /** = cài đặt pipelineConcurrency (null = mặc định của server). */
+  concurrency: number | null = null;
+  /** Mức riêng của tài khoản 1 (users.max_active_runs). */
+  userMaxActiveRuns: number | null = null;
+  /** Body của các PUT /settings và PATCH /users/:id của trang admin. */
+  adminWrites: { path: string; body: unknown }[] = [];
+  systemEvents: SystemEventDto[] = [
+    { id: 1, level: "error", kind: "run.failed", message: "Run 105 lỗi hệ thống ở bước compose (E_FAILED): ffmpeg thoát mã 1", detail: {}, count: 3, firstAt: NOW, lastAt: NOW, alertedAt: NOW, resolvedAt: null },
+    { id: 2, level: "warn", kind: "disk.low", message: "Ổ chứa video còn 8.2 GB trống (ngưỡng 10 GB)", detail: {}, count: 1, firstAt: NOW, lastAt: NOW, alertedAt: NOW, resolvedAt: null },
+  ];
   private nextRunId = 200;
   private nextTx = 1;
 
@@ -93,6 +115,8 @@ export class FakeApi {
     this.seen = opts.welcome ? [] : [...WELCOME_GUIDES];
     this.termsAccepted = opts.termsAccepted ?? true;
     this.paid = opts.paid ?? 100_000;
+    this.maxActiveRuns = opts.maxActiveRuns;
+    this.rateLimited = opts.rateLimited ?? false;
     if (this.paid > 0) this.addTx("topup", this.paid, { method: "vietqr" }, null);
     // Run 101: Video 1 vi phạm cả hai loại. Run 102: chỉ Video 3 vi phạm đoạn trùng với video gốc.
     // Run 103: Video 1 vi phạm đoạn trùng với video gốc (run khác, cùng loại cảnh báo).
@@ -111,7 +135,28 @@ export class FakeApi {
     for (const s of own.detail.steps) if (s.status === "failed") Object.assign(s, { errorCode: "E_AUTH", errorParams: { secret: "geminiApiKey" } });
     own.detail.errorCode = "E_AUTH";
     this.runs.set(108, own);
+    if (opts.queuedRun) this.runs.set(109, fakeRun(109, "queued", []));
     if (opts.seedFeedback) this.seed();
+  }
+
+  /** Như PipelineService.snapshot (trang admin → Hệ thống). */
+  private system(): SystemStatusDto {
+    const runs = [...this.runs.values()].map((r) => r.detail);
+    const dto = (d: RunDetailDto) => ({ id: d.id, userId: 1, status: d.status as "queued" | "running", createdAt: d.createdAt, startedAt: d.startedAt, currentStep: d.currentStep, restarts: d.id === 106 ? 1 : 0 });
+    return {
+      queue: {
+        leader: true,
+        worker: true,
+        concurrency: this.concurrency ?? 1,
+        concurrencyDefault: 1,
+        running: runs.filter((d) => d.status === "running").map(dto),
+        queued: runs.filter((d) => d.status === "queued").map(dto),
+        maxActiveRunsPerUser: 2,
+        ffmpegThreads: 8,
+      },
+      host: { cpus: 8, loadAvg: [1.2, 0.9, 0.7], memTotalBytes: 16 * 2 ** 30, memFreeBytes: 9 * 2 ** 30, diskFreeBytes: 120 * 2 ** 30, diskTotalBytes: 200 * 2 ** 30, uptimeS: 3 * 86400 + 4 * 3600 },
+      recommendedConcurrency: 2,
+    };
   }
 
   /** Phản hồi mẫu cho trang admin (run 301–304 chỉ có ở đây, người dùng không mở). */
@@ -247,6 +292,39 @@ export class FakeApi {
         });
       }
       if (sub === "/feedback/stats") return json(this.feedbackStats());
+      if (sub === "/system") return json(this.system());
+      if (sub === "/system/events") {
+        const items = this.systemEvents.filter((e) => q.get("open") !== "1" || !e.resolvedAt);
+        return json({ items, total: this.systemEvents.length, open: this.systemEvents.filter((e) => !e.resolvedAt).length, channels: ["telegram"] });
+      }
+      if ((m = sub.match(/^\/system\/events\/(\d+)\/resolve$/))) {
+        const e = this.systemEvents.find((x) => x.id === Number(m![1]));
+        if (e) e.resolvedAt = b.resolved === false ? null : new Date().toISOString();
+        return json({ ok: true });
+      }
+      if (sub === "/system/check") return json({ problems: [] });
+      if (sub === "/system/alerts/test") return json({ sent: ["telegram"], failed: [] });
+      if (sub === "/settings" && method === "PUT") {
+        this.adminWrites.push({ path: sub, body: b });
+        if (b.pipelineConcurrency !== undefined) this.concurrency = b.pipelineConcurrency as number | null;
+        return json({ ok: true });
+      }
+      if ((m = sub.match(/^\/users\/(\d+)$/))) {
+        if (method === "PATCH") {
+          this.adminWrites.push({ path: sub, body: b });
+          if (b.maxActiveRuns !== undefined) this.userMaxActiveRuns = b.maxActiveRuns as number | null;
+        }
+        const me = this.me();
+        return json({
+          user: { ...me.user, status: "active", note: null, lastSeenAt: NOW, termsAcceptedAt: NOW, maxActiveRuns: this.userMaxActiveRuns, maxActiveRunsDefault: 2 },
+          wallet: me.wallet,
+          keys: this.profile(),
+          sessions: [],
+          ledger: [],
+          orders: [],
+          runs: [],
+        });
+      }
       if (sub === "/feedback") {
         const items = this.feedback
           .filter((f) => (!q.get("status") || f.status === q.get("status")) && (!q.get("trigger") || f.trigger === q.get("trigger")))
@@ -369,18 +447,26 @@ export class FakeApi {
     }
     if (pathname === "/api/runs" && method === "POST") {
       if (typeof b.sourceUrl !== "string" || !/^https?:\/\//.test(b.sourceUrl)) return fail(400, "Link không hợp lệ");
+      // như RateLimitGuard và giới hạn trong RunsService.startRun
+      if (this.rateLimited) return fail(429, "Quá nhiều yêu cầu", { code: "E_TOO_MANY_REQUESTS", retryAfterS: 90 });
+      const active = [...this.runs.values()].filter((r) => r.detail.status === "queued" || r.detail.status === "running").length;
+      if (this.maxActiveRuns !== undefined && active >= this.maxActiveRuns) {
+        return fail(429, `Bạn đang có ${active} lần chạy chưa xong`, { code: "E_TOO_MANY_RUNS", active, limit: this.maxActiveRuns });
+      }
       const id = this.nextRunId++;
       const run = fakeRun(id, "running", []);
       run.detail.sourceUrl = b.sourceUrl;
       this.runs.set(id, run);
       return json(run.detail);
     }
-    if ((m = pathname.match(/^\/api\/runs\/(\d+)(?:\/(events|videos|cancel|resume|rerun|clean|storage|feedback)|\/steps\/(\w+)\/log)?$/))) {
+    if ((m = pathname.match(/^\/api\/runs\/(\d+)(?:\/(events|videos|queue|cancel|resume|rerun|clean|storage|feedback)|\/steps\/(\w+)\/log)?$/))) {
       const id = Number(m[1]);
       const found = this.runs.get(id);
       if (!found) return fail(404, "Không tìm thấy lần chạy");
       const d = found.detail;
       switch (m[2]) {
+        case "queue":
+          return json({ queue: d.status === "queued" ? { position: this.queuePosition, running: 1, concurrency: this.concurrency ?? 1 } : null });
         case "events":
           return { status: 200, contentType: "text/event-stream", body: `data: ${JSON.stringify({ type: "snapshot", run: d })}\n\n` };
         case "videos":
@@ -493,6 +579,7 @@ function stepsFor(status: RunStatus): RunStepDto[] {
   return STEPS.map((s, i) => {
     if (status === "success") return step(s.key, i, "success");
     if (i < at) return step(s.key, i, "success");
+    if (status === "queued") return step(s.key, i, "pending");
     if (i === at) return step(s.key, i, status === "failed" ? "failed" : status === "running" ? "running" : "cancelled");
     return step(s.key, i, status === "running" ? "pending" : "skipped");
   });
@@ -501,13 +588,13 @@ function stepsFor(status: RunStatus): RunStepDto[] {
 function setStatus(d: RunDetailDto, status: RunStatus) {
   d.status = status;
   d.steps = stepsFor(status);
-  d.finishedAt = status === "running" ? null : NOW;
+  d.finishedAt = status === "running" || status === "queued" ? null : NOW;
   d.currentStep = status === "running" ? d.steps.find((s) => s.status === "running")!.key : null;
   d.failedStep = status === "failed" ? d.steps.find((s) => s.status === "failed")!.key : null;
 }
 
 function fakeRun(id: number, status: RunStatus, videos: FinalVideoDto[]): FakeRun {
-  const finished = status !== "running";
+  const finished = status !== "running" && status !== "queued";
   const detail = {
     id,
     status,

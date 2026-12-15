@@ -53,6 +53,7 @@ try:  # python -m post_process.split_video
     from post_process.job_stats import stats_path, update_stats
     from post_process.errors import (E_BAD_FILE, E_DISK, E_FFMPEG, E_INPUT, E_MISSING_FILE, E_UNEXPECTED, ScriptError,
                                      error_lines)
+    from post_process.encoding import ffmpeg_threads
     from post_process.progress import progress
 except ImportError:  # python post_process/split_video.py
     import jump_cuts
@@ -60,11 +61,13 @@ except ImportError:  # python post_process/split_video.py
     from job_stats import stats_path, update_stats
     from errors import (E_BAD_FILE, E_DISK, E_FFMPEG, E_INPUT, E_MISSING_FILE, E_UNEXPECTED, ScriptError,
                         error_lines)
+    from encoding import ffmpeg_threads
     from progress import progress
 
 MIN_SCENE_LEN = "0.6s"  # PySceneDetect: fast cuts closer than this are left out (its CLI default)
 # Same encoding as PySceneDetect's split-video.
-ENCODE = ["-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac", "-sn"]
+ENCODE = ["-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-c:a", "aac", "-sn",
+          *ffmpeg_threads()]
 
 
 class SplitError(ScriptError):

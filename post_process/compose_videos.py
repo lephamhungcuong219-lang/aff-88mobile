@@ -64,12 +64,14 @@ try:  # python -m post_process.compose_videos
     from post_process.fonts import CANDIDATES as FONT_CANDIDATES, filter_path, subtitle_font
     from post_process.errors import (E_AMBIGUOUS_FILE, E_BAD_FILE, E_FFMPEG, E_FONT, E_MISSING_FILE, E_OUTPUT_CHECK,
                                      E_SUBTITLE_TOO_LONG, ScriptError, fail)
+    from post_process.encoding import ffmpeg_threads
     from post_process.progress import progress
 except ImportError:  # python post_process/compose_videos.py
     import final_report
     from fonts import CANDIDATES as FONT_CANDIDATES, filter_path, subtitle_font
     from errors import (E_AMBIGUOUS_FILE, E_BAD_FILE, E_FFMPEG, E_FONT, E_MISSING_FILE, E_OUTPUT_CHECK,
                         E_SUBTITLE_TOO_LONG, ScriptError, fail)
+    from encoding import ffmpeg_threads
     from progress import progress
 
 FONT_FILE = subtitle_font()  # Noto Sans Bold in the container; see fonts.py (COMPOSE_FONT_FILE)
@@ -120,6 +122,11 @@ def run(command: list[str]) -> subprocess.CompletedProcess:
 def encode_threads() -> list[str]:
     value = os.environ.get("COMPOSE_FFMPEG_THREADS", "").strip()
     threads = int(value) if value.isdigit() else DEFAULT_THREADS
+    if not value:
+        # several runs at once: the API gives each run its share of the cores (encoding.py)
+        share = ffmpeg_threads()
+        if share:
+            threads = min(threads, int(share[1]))
     return ["-threads", str(threads)] if threads > 0 else []
 
 

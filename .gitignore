@@ -227,3 +227,6 @@ pdm.toml
 .pytype/
 .scrapy
 cython_debug/
+
+# test API (apps/api: pnpm test)
+dist-test/

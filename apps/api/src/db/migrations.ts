@@ -332,4 +332,26 @@ export const MIGRATIONS: string[] = [
   where exists (select 1 from runs where runs.user_id = users.id)
     and not ('welcome-url' = any(guides_seen));
   `,
+  /* 15: hàng đợi bền (khởi động lại server thì chạy tiếp, không bỏ run đang dở), giới hạn số lần chạy chưa xong của
+     mỗi tài khoản (để trống = mặc định của server; gói VIP / Enterprise sau này đặt số lớn hơn), sự kiện hệ thống
+     (lỗi, cảnh báo) cho trang admin và kênh cảnh báo. */ `
+  alter table runs add column restarts int not null default 0;
+  create index runs_active_idx on runs (status, id) where status in ('queued', 'running');
+  alter table users add column max_active_runs int;
+  create table system_events (
+    id           bigserial primary key,
+    level        text not null,
+    kind         text not null,
+    fingerprint  text not null,
+    message      text not null,
+    detail       jsonb not null default '{}',
+    count        int not null default 1,
+    first_at     timestamptz not null default now(),
+    last_at      timestamptz not null default now(),
+    alerted_at   timestamptz,
+    resolved_at  timestamptz
+  );
+  create unique index system_events_open_idx on system_events (fingerprint) where resolved_at is null;
+  create index system_events_last_idx on system_events (last_at desc);
+  `,
 ];

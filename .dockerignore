@@ -15,3 +15,18 @@ n8n_data
 media
 certs
 pnpm-lock.yaml
+
+# apps/api, apps/web (image riêng, xem apps/*/Dockerfile): bỏ thư mục cài đặt / build / test ở máy dev
+**/node_modules
+**/.next
+**/.next-*
+**/dist
+**/dist-test
+**/*.tsbuildinfo
+.venv
+**/__pycache__
+apps/web/test-results
+apps/web/playwright-report
+docs
+flows
+payments

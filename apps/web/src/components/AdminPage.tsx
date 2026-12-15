@@ -13,9 +13,10 @@ import { fileSize } from "@/lib/format";
 import { KEEP_DAYS_PARTS, money, STORAGE_PLANS } from "@/lib/pricing";
 import type { FeedbackTrigger } from "@media/shared";
 import { FeedbackTab, PlaybookTab, StatsStrip, type FeedbackStats } from "./AdminFeedback";
+import { SystemTab } from "./AdminSystem";
 
-type Tab = "overview" | "ux" | "feedback" | "users" | "runs" | "orders" | "keys" | "audit";
-const TABS: Tab[] = ["overview", "ux", "feedback", "users", "runs", "orders", "keys", "audit"];
+type Tab = "overview" | "ux" | "feedback" | "users" | "runs" | "orders" | "keys" | "system" | "audit";
+const TABS: Tab[] = ["overview", "ux", "feedback", "users", "runs", "orders", "keys", "system", "audit"];
 /** "#ux", "#feedback"…: mở thẳng tab đó (gửi link cho nhân viên). */
 const tabFromHash = (): Tab => {
   const h = typeof window === "undefined" ? "" : window.location.hash.slice(1);
@@ -52,7 +53,15 @@ interface SessionInfo {
 }
 
 interface UserDetail {
-  user: UserDto & { status: string; note: string | null; lastSeenAt: string | null; termsAcceptedAt: string | null };
+  user: UserDto & {
+    status: string;
+    note: string | null;
+    lastSeenAt: string | null;
+    termsAcceptedAt: string | null;
+    /** Mức riêng (VIP / Enterprise); null = theo mặc định của server. */
+    maxActiveRuns: number | null;
+    maxActiveRunsDefault: number;
+  };
   wallet: WalletDto;
   keys: ProfileDto;
   sessions: SessionInfo[];
@@ -156,6 +165,7 @@ export function AdminPage() {
               ["runs", "Run / video"],
               ["orders", "Nạp tiền"],
               ["keys", "Key của Acme"],
+              ["system", "Hệ thống"],
               ["audit", "Nhật ký"],
             ] as [Tab, string][]
           ).map(([k, label]) => (
@@ -176,6 +186,7 @@ export function AdminPage() {
       {tab === "runs" && <RunsTab run={run} openUser={openUser} />}
       {tab === "orders" && <OrdersTab run={run} openUser={openUser} />}
       {tab === "keys" && <AcmeKeysTab run={run} />}
+      {tab === "system" && <SystemTab run={run} openUser={openUser} />}
       {tab === "audit" && <AuditTab />}
     </div>
   );
@@ -401,6 +412,7 @@ function UserDetailView({ run, id, onBack }: { run: Runner; id: number; onBack: 
   const [packDays, setPackDays] = useState("30");
   const [createdAt, setCreatedAt] = useState("");
   const [keyValues, setKeyValues] = useState<Record<string, string>>({});
+  const [maxRuns, setMaxRuns] = useState<string | null>(null);
 
   if (!d) return <p className="adm__muted">Đang tải…</p>;
   const u = d.user;
@@ -467,6 +479,37 @@ function UserDetailView({ run, id, onBack }: { run: Runner; id: number; onBack: 
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section className="adm__card" data-testid="adm-max-runs">
+        <h3>Số lần chạy cùng lúc</h3>
+        <p className="adm__muted">
+          Số lần chạy chưa xong (đang chờ + đang chạy) tối đa của tài khoản này. Để trống = mặc định của server ({u.maxActiveRunsDefault}). Đặt số lớn hơn cho
+          khách VIP / Enterprise (Enterprise: liên hệ riêng, cần nâng máy chủ cho đủ tải).
+        </p>
+        <div className="adm__row">
+          <label>
+            Tối đa{" "}
+            <input
+              aria-label="Số lần chạy cùng lúc tối đa"
+              inputMode="numeric"
+              placeholder={`${u.maxActiveRunsDefault} (mặc định)`}
+              value={maxRuns ?? (u.maxActiveRuns === null ? "" : String(u.maxActiveRuns))}
+              onChange={(e) => setMaxRuns(e.target.value.replace(/\D/g, ""))}
+            />
+          </label>
+          <button
+            type="button"
+            className="btn btn--sm"
+            onClick={() => {
+              const value = maxRuns ?? (u.maxActiveRuns === null ? "" : String(u.maxActiveRuns));
+              act(`/users/${id}`, json("PATCH", { maxActiveRuns: value === "" ? null : Number(value) }), "Đã lưu giới hạn");
+              setMaxRuns(null);
+            }}
+          >
+            Lưu
+          </button>
+        </div>
       </section>
 
       <section className="adm__card">

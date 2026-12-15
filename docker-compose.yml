@@ -16,7 +16,59 @@ services:
       - ./media:/mnt/media
       - ./n8n_data:/mnt/n8n_data
 
+  # ===== Acme: API (NestJS + xử lý video) và giao diện web (Next.js) =====
+  api:
+    depends_on:
+      init-dirs:
+        condition: service_completed_successfully
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    image: acme-api
+    container_name: acme-api
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+      MEDIA_ROOT: /data/media
+      DB_SSL_CA: /run/secrets/prod-ca-2021.crt
+      # sau HTTPS (Caddy): cookie chỉ gửi qua https
+      COOKIE_SECURE: ${COOKIE_SECURE:-1}
+      RETENTION_SWEEP: ${RETENTION_SWEEP:-1}
+    volumes:
+      - ./media:/data/media
+      - ./certs/prod-ca-2021.crt:/run/secrets/prod-ca-2021.crt:ro
+    # Tắt / deploy: API dừng run đang chạy và đưa về hàng đợi (chạy tiếp khi lên lại); cần vài giây để lưu trạng thái
+    stop_grace_period: 60s
+    # Chỉ mở ra localhost của VPS (gỡ lỗi bằng curl); người dùng vào qua web → Caddy
+    ports:
+      - "127.0.0.1:${API_HOST_PORT:-4000}:4000"
+    networks:
+      - n8n-network
+
+  web:
+    depends_on:
+      api:
+        condition: service_healthy
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        API_URL: http://api:4000
+    image: acme-web
+    container_name: acme-web
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "127.0.0.1:${WEB_HOST_PORT:-3000}:3000"
+    networks:
+      - n8n-network
+
+  # n8n cũ (workflow trước khi có apps/api): chỉ chạy khi COMPOSE_PROFILES có "n8n"
   n8n:
+    profiles: ["n8n"]
     depends_on:
       init-dirs:
         condition: service_completed_successfully
@@ -111,7 +163,7 @@ services:
     networks:
       - n8n-network
 
-  # Reverse proxy + HTTPS tự động (Let's Encrypt). Chỉ chạy khi COMPOSE_PROFILES=proxy (trên VPS).
+  # Reverse proxy + HTTPS tự động (Let's Encrypt) cho APP_HOST. Chỉ chạy khi COMPOSE_PROFILES có "proxy" (trên VPS).
   caddy:
     image: caddy:2-alpine
     container_name: n8n-caddy
@@ -119,7 +171,7 @@ services:
     profiles: ["proxy"]
 
     depends_on:
-      n8n:
+      web:
         condition: service_healthy
 
     ports:
@@ -128,7 +180,7 @@ services:
       - "443:443/udp"
 
     environment:
-      N8N_HOST: ${N8N_HOST}
+      APP_HOST: ${APP_HOST}
 
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro

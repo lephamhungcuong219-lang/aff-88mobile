@@ -70,9 +70,11 @@ import numpy as np
 
 try:  # python -m post_process.remove_captions
     from post_process.errors import E_BAD_FILE, E_FFMPEG, E_INPUT, E_MISSING_FILE, ScriptError, fail
+    from post_process.encoding import ffmpeg_threads
     from post_process.progress import progress
 except ImportError:  # python post_process/remove_captions.py
     from errors import E_BAD_FILE, E_FFMPEG, E_INPUT, E_MISSING_FILE, ScriptError, fail
+    from encoding import ffmpeg_threads
     from progress import progress
 
 # Analysis
@@ -149,7 +151,7 @@ FROST_LIGHTEN = 0.10      # share of white mixed in (a light, glassy look)
 FROST_CORNER = 0.22       # x panel height of ONE row: corner radius (bigger corners would show text)
 FROST_EDGE_PX = 1.5       # anti-aliasing of the panel edge, in full-size pixels
 
-ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p"]
+ENCODE = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", *ffmpeg_threads()]
 
 
 class CaptionError(ScriptError):

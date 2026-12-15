@@ -26,9 +26,11 @@ from pathlib import Path
 
 try:  # python -m post_process.compress_clips
     from post_process.errors import E_FFMPEG, E_INPUT, E_MISSING_FILE, ScriptError, fail
+    from post_process.encoding import ffmpeg_threads
     from post_process.fonts import filter_path, subtitle_font
 except ImportError:  # python post_process/compress_clips.py
     from errors import E_FFMPEG, E_INPUT, E_MISSING_FILE, ScriptError, fail
+    from encoding import ffmpeg_threads
     from fonts import filter_path, subtitle_font
 
 FONT_FILE = subtitle_font()  # None: ffmpeg's default font
@@ -65,7 +67,7 @@ def compress(source: Path, target: Path, scene: int, short_side: int, fps: int, 
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(source),
         "-vf", build_filter(scene, short_side, fps, label),
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "30", "-pix_fmt", "yuv420p", *ffmpeg_threads(),
         "-c:a", "aac", "-ac", "1", "-b:a", "64k",
         "-movflags", "+faststart",
         str(tmp),

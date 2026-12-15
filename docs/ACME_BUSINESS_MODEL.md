@@ -134,6 +134,9 @@ VIP đến tự động từ mức chi tiêu, không phải mua; chỉ hạng ca
 | Thường | Mặc định | Dùng chung nhóm máy xử lý của user thường | 7 ngày (30 ngày nếu mua dung lượng) |
 | VIP | Tự động khi credit trả phí đã tiêu trong 30 ngày gần nhất ≥ 300.000đ | Nhóm suất máy riêng cho VIP, cam kết chờ tối đa ~2 phút | 60 ngày + tặng 1GB |
 | VIP Pro (mở sau) | Mua gói 30 ngày trả trước, không tự gia hạn | Mỗi người một suất máy riêng | Dài nhất |
+| Enterprise (liên hệ) | Hợp đồng riêng, liên hệ sales | Hạ tầng cấu hình theo mức dùng của khách (máy xử lý riêng, số lần chạy cùng lúc theo hợp đồng) | Theo hợp đồng |
+
+Hiện tại mọi tài khoản chạy tối đa 2 lần cùng lúc; admin đặt được mức riêng cho từng tài khoản (dùng cho VIP / Enterprise khi mở). Chi tiết: docs/ACME_DECISIONS.md, "Giới hạn chạy cùng lúc, VIP và Enterprise".
 
 **Vì sao xếp hạng theo chi tiêu thay vì subscription:**
 

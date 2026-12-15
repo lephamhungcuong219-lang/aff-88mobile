@@ -36,6 +36,8 @@ export interface UserRow {
   preferred_keys: KeyMode;
   terms_accepted_at: Date | null;
   guides_seen: string[];
+  /** Số lần chạy chưa xong tối đa riêng của tài khoản (null = mặc định của server). */
+  max_active_runs: number | null;
   note: string | null;
   created_at: Date;
   last_seen_at: Date | null;

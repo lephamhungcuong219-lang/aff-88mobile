@@ -1,8 +1,31 @@
-{$N8N_HOST} {
-	encode zstd gzip
+# Acme: mọi request vào giao diện web (Next.js); web chuyển /api/* sang container api.
+# APP_HOST: domain của app (ví dụ app.acme.vn), đặt trong .env. Caddy tự lấy chứng chỉ HTTPS.
+{$APP_HOST} {
+	# API (gồm SSE tiến độ run): không nén, không buffer, để sự kiện tới trình duyệt ngay
+	@api path /api/*
+	handle @api {
+		reverse_proxy web:3000 {
+			flush_interval -1
+		}
+	}
 
-	reverse_proxy n8n:5678 {
-		# Không buffer, để webhook streaming / SSE trả về ngay
-		flush_interval -1
+	handle {
+		encode zstd gzip
+		reverse_proxy web:3000
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
 	}
 }
+
+# n8n cũ (COMPOSE_PROFILES có "n8n"): bỏ comment khối dưới và đặt N8N_HOST trong .env
+# {$N8N_HOST} {
+# 	encode zstd gzip
+# 	reverse_proxy n8n:5678 {
+# 		flush_interval -1
+# 	}
+# }

@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { AuthService, type SessionRow, type UserRow } from "../auth/auth.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { SettingsService } from "../billing/settings.service.js";
 import { StorageService, defaultKeepUntilSql } from "../billing/storage.service.js";
+import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { DbService } from "../db/db.service.js";
 import { ProfilesService } from "../profiles/profiles.service.js";
 import { RunsRepository } from "../runs/runs.repository.js";
@@ -13,6 +14,7 @@ const iso = (d: Date | null) => (d ? d.toISOString() : null);
 @Injectable()
 export class AdminService {
   constructor(
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly db: DbService,
     private readonly billing: BillingService,
     private readonly settings: SettingsService,
@@ -102,7 +104,15 @@ export class AdminService {
     const sessions = await this.sql<SessionRow[]>`
       select * from sessions where user_id = ${id} order by created_at desc limit 30`;
     return {
-      user: { ...AuthService.dto(row), status: row.status, note: row.note, lastSeenAt: iso(row.last_seen_at), termsAcceptedAt: iso(row.terms_accepted_at) },
+      user: {
+        ...AuthService.dto(row),
+        status: row.status,
+        note: row.note,
+        lastSeenAt: iso(row.last_seen_at),
+        termsAcceptedAt: iso(row.terms_accepted_at),
+        maxActiveRuns: row.max_active_runs ?? null,
+        maxActiveRunsDefault: this.config.maxActiveRunsPerUser,
+      },
       wallet: await this.billing.wallet(id),
       keys: await this.profiles.get(id),
       sessions: sessions.map((s) => ({
@@ -136,6 +146,12 @@ export class AdminService {
     }
     if (body.note !== undefined) {
       await this.sql`update users set note = ${typeof body.note === "string" && body.note.trim() ? body.note.trim() : null} where id = ${id}`;
+    }
+    if (body.maxActiveRuns !== undefined) {
+      // mức riêng cho tài khoản VIP / Enterprise; null = về mặc định của server
+      const n = body.maxActiveRuns === null || body.maxActiveRuns === "" ? null : Number(body.maxActiveRuns);
+      if (n !== null && (!Number.isInteger(n) || n < 1 || n > 50)) throw new BadRequestException("maxActiveRuns: số nguyên 1–50, hoặc để trống");
+      await this.sql`update users set max_active_runs = ${n} where id = ${id}`;
     }
     if (body.preferredKeys !== undefined) {
       if (body.preferredKeys !== "acme" && body.preferredKeys !== "own") throw new BadRequestException("preferredKeys: acme | own");

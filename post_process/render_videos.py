@@ -52,9 +52,11 @@ from pathlib import Path
 
 try:  # python -m post_process.render_videos
     from post_process.errors import E_BAD_FILE, E_FFMPEG, E_INPUT, E_MISSING_FILE, E_OUTPUT_CHECK, ScriptError, fail
+    from post_process.encoding import ffmpeg_threads
     from post_process.progress import progress
 except ImportError:  # python post_process/render_videos.py
     from errors import E_BAD_FILE, E_FFMPEG, E_INPUT, E_MISSING_FILE, E_OUTPUT_CHECK, ScriptError, fail
+    from encoding import ffmpeg_threads
     from progress import progress
 
 DURATION_TOLERANCE_S = 0.5  # fail when the rendered length differs more than this from the clips' sum
@@ -157,7 +159,7 @@ def build_command(clips: list[Path], infos: list[dict], target: Path, audio: boo
     if audio:
         command += ["-map", "[outa]", "-c:a", "aac", "-b:a", "192k"]
     command += [
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", *ffmpeg_threads(),
         "-movflags", "+faststart",
         str(target),
     ]

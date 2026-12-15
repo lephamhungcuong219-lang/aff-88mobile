@@ -148,9 +148,19 @@ export class RunsService {
     }
     const target = Number(params.REORDER_TARGET_VIDEOS) || 0;
     const maxVideos = target > 0 ? Math.min(target, MAX_VIDEOS_PER_RUN) : MAX_VIDEOS_PER_RUN;
-    const id = await this.billing.reserveAndCreate(userId, keyMode, maxVideos, (tx, hold) =>
-      this.repo.create({ ...extra, params, profileId, userId, keyMode, hold }, tx),
-    );
+    const id = await this.billing.reserveAndCreate(userId, keyMode, maxVideos, async (tx, hold) => {
+      // ví đã khoá trong transaction này: hai yêu cầu cùng lúc của một tài khoản không cùng lọt qua giới hạn
+      const [row] = await tx<{ n: number; cap: number | null }[]>`
+        select (select count(*) from runs where user_id = ${userId} and status in ('queued', 'running'))::int as n,
+               (select max_active_runs from users where id = ${userId}) as cap`;
+      const limit = row?.cap ?? this.config.maxActiveRunsPerUser;
+      if ((row?.n ?? 0) >= limit) {
+        throw coded(429, "E_TOO_MANY_RUNS",
+          `Bạn đang có ${row!.n} lần chạy chưa xong (tối đa ${limit} lần cùng lúc): đợi một lần chạy xong hoặc huỷ bớt rồi thử lại`,
+          { active: row!.n, limit });
+      }
+      return this.repo.create({ ...extra, params, profileId, userId, keyMode, hold }, tx);
+    });
     this.pipeline.enqueue(id);
     return id;
   }
@@ -161,7 +171,7 @@ export class RunsService {
    */
   async resume(id: number, body: unknown, owner: number): Promise<RunDetailDto> {
     const old = await this.mustGet(id, owner);
-    if (!FINISHED_RUN_STATUSES.includes(old.status) || this.pipeline.isActive(id)) {
+    if (!FINISHED_RUN_STATUSES.includes(old.status) || this.pipeline.isRunningHere(id)) {
       throw new ConflictException("Run này chưa kết thúc");
     }
     if (old.billing?.filesDeletedAt) {
@@ -226,6 +236,12 @@ export class RunsService {
     return this.get(newId, owner);
   }
 
+  /** Vị trí trong hàng đợi của run đang chờ (null khi run không còn chờ). */
+  async queue(id: number, owner: number | null): Promise<{ position: number; running: number; concurrency: number } | null> {
+    await this.mustGet(id, owner);
+    return this.pipeline.queuePosition(id);
+  }
+
   async cancel(id: number, owner: number | null): Promise<RunDetailDto> {
     await this.mustGet(id, owner);
     if (!(await this.pipeline.cancel(id))) throw new ConflictException("Run này không còn chạy");
@@ -243,7 +259,7 @@ export class RunsService {
     return {
       jobId: run.jobId,
       sharedWith: ids.filter((other) => other !== id),
-      busy: ids.some((other) => this.pipeline.isActive(other)),
+      busy: await this.pipeline.anyActive(ids),
       totalBytes: await sizeOf(dir),
       finalBytes: await sizeOf(path.join(dir, "output", "final")),
       cleanableBytes,
@@ -258,7 +274,7 @@ export class RunsService {
   async clean(id: number, owner: number | null): Promise<CleanResultDto> {
     const run = await this.mustGet(id, owner);
     const ids = await this.repo.idsByJobId(run.jobId);
-    if (ids.some((other) => this.pipeline.isActive(other))) {
+    if (await this.pipeline.anyActive(ids)) {
       throw new ConflictException("Có run đang chạy trên thư mục này, hãy đợi xong hoặc huỷ trước");
     }
     const entries = await cleanableEntries(this.jobDir(run.jobId));
@@ -277,7 +293,7 @@ export class RunsService {
    */
   async remove(id: number, owner: number | null): Promise<DeleteResultDto> {
     const run = await this.mustGet(id, owner);
-    if (this.pipeline.isActive(id)) throw new ConflictException("Run đang chạy, hãy huỷ trước");
+    if (await this.pipeline.anyActive([id])) throw new ConflictException("Run đang chạy, hãy huỷ trước");
     const dir = this.jobDir(run.jobId);
     const others = (await this.repo.idsByJobId(run.jobId)).filter((other) => other !== id);
     let result: DeleteResultDto;
@@ -387,7 +403,7 @@ export class RunsService {
     const rows = await this.db.sql<{ id: string; status: string; cleaned_at: Date | null; files_deleted_at: Date | null; storage_bytes: string | null }[]>`
       select id, status, cleaned_at, files_deleted_at, storage_bytes from runs where job_id = ${jobId}`;
     if (!rows.length || rows.every((r) => r.files_deleted_at)) return false;
-    if (rows.some((r) => r.status === "queued" || r.status === "running" || this.pipeline.isActive(Number(r.id)))) return false;
+    if (rows.some((r) => r.status === "queued" || r.status === "running" || this.pipeline.isRunningHere(Number(r.id)))) return false;
     const ids = rows.map((r) => Number(r.id));
     const dir = this.jobDir(jobId);
     let changed = false;
@@ -496,7 +512,7 @@ export class RunsService {
   async deleteFiles(id: number): Promise<DeleteResultDto> {
     const run = await this.mustGet(id, null);
     const ids = await this.repo.idsByJobId(run.jobId);
-    if (ids.some((other) => this.pipeline.isActive(other))) throw new ConflictException("Có run đang chạy trên thư mục này");
+    if (await this.pipeline.anyActive(ids)) throw new ConflictException("Có run đang chạy trên thư mục này");
     const dir = this.jobDir(run.jobId);
     const freedBytes = await sizeOf(dir);
     await rm(dir, { recursive: true, force: true });
@@ -512,6 +528,6 @@ function naturalOrder(a: string, b: string): number {
 }
 
 /** Lỗi HTTP kèm mã (`code`) để giao diện hiện đúng thông báo. */
-function coded(status: number, code: string, message: string): HttpException {
-  return new HttpException({ statusCode: status, code, message }, status as HttpStatus);
+function coded(status: number, code: string, message: string, extra: Record<string, unknown> = {}): HttpException {
+  return new HttpException({ statusCode: status, code, message, ...extra }, status as HttpStatus);
 }

@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { AdminController, AdminSessionController } from "./admin/admin.controller.js";
 import { AdminGuard, AdminSessions } from "./admin/admin.guard.js";
 import { AdminService } from "./admin/admin.service.js";
@@ -22,6 +23,10 @@ import { ParamsController, RunsController } from "./runs/runs.controller.js";
 import { FeedbackService } from "./runs/feedback.service.js";
 import { RunsRepository } from "./runs/runs.repository.js";
 import { RunsService } from "./runs/runs.service.js";
+import { AlertsService } from "./system/alerts.service.js";
+import { AlertingExceptionFilter } from "./system/exception.filter.js";
+import { MonitorService } from "./system/monitor.service.js";
+import { RateLimitGuard } from "./system/rate-limit.guard.js";
 
 @Module({
   controllers: [
@@ -54,6 +59,10 @@ import { RunsService } from "./runs/runs.service.js";
     FeedbackService,
     RetentionService,
     AdminService,
+    AlertsService,
+    MonitorService,
+    { provide: APP_GUARD, useClass: RateLimitGuard },
+    { provide: APP_FILTER, useClass: AlertingExceptionFilter },
   ],
 })
 export class AppModule {}

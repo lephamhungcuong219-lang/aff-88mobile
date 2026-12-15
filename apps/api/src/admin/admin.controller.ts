@@ -23,7 +23,7 @@ import type { Request, Response } from "express";
 import { storagePlan, type RunStatus, type StoragePlanId } from "@media/shared";
 import { AuthService } from "../auth/auth.service.js";
 import { BillingService } from "../billing/billing.service.js";
-import { SettingsService } from "../billing/settings.service.js";
+import { MAX_PIPELINE_CONCURRENCY, SettingsService } from "../billing/settings.service.js";
 import { clearCookie, clientIp, intOrNull, obj, setCookie } from "../common/http.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { AcmeKeysService } from "../profiles/acme-keys.service.js";
@@ -32,6 +32,9 @@ import { RetentionService } from "../retention/retention.service.js";
 import { FeedbackService } from "../runs/feedback.service.js";
 import { RunsRepository } from "../runs/runs.repository.js";
 import { RunsService } from "../runs/runs.service.js";
+import { PipelineService } from "../pipeline/pipeline.service.js";
+import { AlertsService } from "../system/alerts.service.js";
+import { MonitorService } from "../system/monitor.service.js";
 import { ADMIN_COOKIE, ADMIN_SESSION_HOURS, AdminGuard, AdminSessions, safeEqual } from "./admin.guard.js";
 import { AdminService } from "./admin.service.js";
 
@@ -107,6 +110,9 @@ export class AdminController {
     private readonly runsRepo: RunsRepository,
     private readonly retention: RetentionService,
     private readonly feedback: FeedbackService,
+    private readonly pipeline: PipelineService,
+    private readonly alerts: AlertsService,
+    private readonly monitor: MonitorService,
   ) {}
 
   private log(req: Request, action: string, target: string | null, detail: Record<string, unknown> = {}) {
@@ -135,7 +141,7 @@ export class AdminController {
     return this.admin.user(id);
   }
 
-  /** Body: name, status (active|disabled), note, preferredKeys, termsAccepted, createdAt. */
+  /** Body: name, status (active|disabled), note, preferredKeys, termsAccepted, createdAt, maxActiveRuns (null = mặc định). */
   @Patch("users/:id")
   async updateUser(@Param("id", ParseIntPipe) id: number, @Body() body: unknown, @Req() req: Request) {
     await this.admin.updateUser(id, obj(body));
@@ -439,11 +445,18 @@ export class AdminController {
     return this.settings.get();
   }
 
-  /** Body: { acmeMonthlyCap?, acmeKeysPaused? }. */
+  /** Body: { acmeMonthlyCap?, acmeKeysPaused?, pipelineConcurrency? (số, 0 = tạm dừng; null = theo server) }. */
   @Put("settings")
   async putSettings(@Body() raw: unknown, @Req() req: Request) {
     const body = obj(raw);
-    const patch: { acmeMonthlyCap?: number; acmeKeysPaused?: boolean } = {};
+    const patch: { acmeMonthlyCap?: number; acmeKeysPaused?: boolean; pipelineConcurrency?: number | null } = {};
+    if (body.pipelineConcurrency !== undefined) {
+      const n = body.pipelineConcurrency === null ? null : intOrNull(body.pipelineConcurrency);
+      if (body.pipelineConcurrency !== null && (n === null || n < 0 || n > MAX_PIPELINE_CONCURRENCY)) {
+        throw new BadRequestException(`pipelineConcurrency phải là số nguyên 0–${MAX_PIPELINE_CONCURRENCY}, hoặc null`);
+      }
+      patch.pipelineConcurrency = n;
+    }
     if (body.acmeMonthlyCap !== undefined) {
       const cap = intOrNull(body.acmeMonthlyCap);
       if (cap === null || cap < 0) throw new BadRequestException("acmeMonthlyCap phải là số nguyên >= 0");
@@ -452,7 +465,49 @@ export class AdminController {
     if (body.acmeKeysPaused !== undefined) patch.acmeKeysPaused = !!body.acmeKeysPaused;
     const settings = await this.settings.set(patch);
     await this.log(req, "settings.update", "settings", patch);
+    // có thể vừa tăng số run chạy cùng lúc: chạy thêm run đang chờ ngay
+    if (patch.pipelineConcurrency !== undefined) this.pipeline.enqueue();
     return settings;
+  }
+
+  // ----- Vận hành: hàng đợi, máy chủ, sự kiện hệ thống -----
+
+  @Get("system")
+  system() {
+    return this.monitor.status();
+  }
+
+  @Get("system/events")
+  systemEvents(@Query() q: { open?: string; limit?: string; offset?: string }) {
+    return this.alerts.list({ open: q.open === "1", ...page(q) });
+  }
+
+  /** Body: { resolved: boolean }. */
+  @Post("system/events/:id/resolve")
+  @HttpCode(200)
+  async resolveEvent(@Param("id", ParseIntPipe) id: number, @Body() raw: unknown, @Req() req: Request) {
+    const resolved = obj(raw).resolved !== false;
+    await this.alerts.resolveById(id, resolved);
+    await this.log(req, resolved ? "system_event.resolve" : "system_event.reopen", `system_event:${id}`);
+    return { ok: true };
+  }
+
+  /** Kiểm tra ngay (ổ đĩa, hàng đợi, trần chi phí) thay vì đợi lượt 5 phút. */
+  @Post("system/check")
+  @HttpCode(200)
+  async systemCheck() {
+    return { problems: await this.monitor.check() };
+  }
+
+  /** Gửi một tin thử tới các kênh cảnh báo. */
+  @Post("system/alerts/test")
+  @HttpCode(200)
+  async testAlert(@Req() req: Request) {
+    const channels = this.alerts.channels();
+    if (!channels.length) throw new BadRequestException("Chưa cấu hình kênh cảnh báo: đặt TELEGRAM_BOT_TOKEN + TELEGRAM_CHAT_ID hoặc ALERT_WEBHOOK_URL");
+    const out = await this.alerts.test();
+    await this.log(req, "system.alert_test", null, out);
+    return out;
   }
 
   /** Dọn video hết hạn lưu + đơn nạp quá hạn. Body: { dryRun? } (mặc định chạy thử). */

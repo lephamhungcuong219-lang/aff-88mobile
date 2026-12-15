@@ -294,6 +294,7 @@ const en = {
     "compose.report": () => "Writing the report",
   } as Record<string, (...args: string[]) => string>,
   run: {
+    queuePosition: (n: number) => (n === 1 ? "Next in line" : `Number ${n} in the queue`),
     history: "History",
     runN: (id: number) => `Run #${id}`,
     started: (when: string) => `Started ${when}`,
@@ -448,6 +449,14 @@ const en = {
     E_RETRY_SAME_CONFIG: {
       title: "This link already failed several times with exactly these settings.",
       help: "Change the settings (for example fewer videos or looser rules), then run again.",
+    },
+    E_TOO_MANY_RUNS: {
+      title: (p) => `You have ${p.active ?? "several"} unfinished runs (at most ${p.limit ?? 2} at a time).`,
+      help: "Wait for a run to finish, or cancel one in History, then try again.",
+    },
+    E_TOO_MANY_REQUESTS: {
+      title: "You’re going too fast.",
+      help: (p) => (typeof p.retryAfterS === "number" && p.retryAfterS >= 90 ? `Try again in ${Math.ceil(p.retryAfterS / 60)} minutes.` : `Try again in ${p.retryAfterS ?? 60} seconds.`),
     },
   } as Record<string, ErrorText>,
   errorUnknown: (code: string) => `Error ${code}.`,

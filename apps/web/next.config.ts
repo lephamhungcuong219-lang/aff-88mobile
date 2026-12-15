@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
 /** Backend NestJS (apps/api). Trình duyệt chỉ gọi /api/* của web, Next chuyển tiếp sang đây. */
@@ -11,6 +12,8 @@ const config: NextConfig = {
   // Bản standalone (node .next/standalone/server.js) chỉ để đóng image Docker: build với NEXT_STANDALONE=1.
   // Chạy thường thì dùng `pnpm start` (next start), không cần standalone.
   output: process.env.NEXT_STANDALONE === "1" ? "standalone" : undefined,
+  // gốc để gom file cho bản standalone: thư mục chứa cả apps/web và packages/shared, server.js nằm ở apps/web/
+  outputFileTracingRoot: process.env.NEXT_STANDALONE === "1" ? path.resolve(import.meta.dirname, "../..") : undefined,
   // SSE đi qua rewrite: không nén để sự kiện tới trình duyệt ngay
   compress: false,
   async rewrites() {

@@ -345,8 +345,33 @@ export function RunPage({ id }: { id: number }) {
   );
 }
 
+/** Run đang chờ: hỏi vị trí trong hàng đợi mỗi 10 giây (vị trí đổi khi run khác chạy xong, không có sự kiện SSE). */
+function useQueuePosition(id: number, queued: boolean): number | null {
+  const [position, setPosition] = useState<number | null>(null);
+  useEffect(() => {
+    if (!queued) {
+      setPosition(null);
+      return;
+    }
+    let alive = true;
+    const load = () =>
+      api.queue(id).then(
+        (r) => alive && setPosition(r.queue?.position ?? null),
+        () => undefined,
+      );
+    void load();
+    const timer = setInterval(load, 10_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [id, queued]);
+  return position;
+}
+
 function Summary({ run, account, elapsed, doneCount }: { run: RunDetailDto; account: AccountState | null; elapsed: number | null; doneCount: number }) {
   const t = useT();
+  const position = useQueuePosition(run.id, run.status === "queued");
   const billing = run.billing;
   const keys = billing?.keyMode ?? "own";
   const price = priceFor(keys);
@@ -373,6 +398,7 @@ function Summary({ run, account, elapsed, doneCount }: { run: RunDetailDto; acco
       <div className="stat">
         <span className="stat__label">{run.status === "success" ? t.run.totalTime : t.run.elapsed}</span>
         <span className="stat__value">{run.status === "queued" ? t.history.waitingSlot : duration(elapsed)}</span>
+        {run.status === "queued" && position !== null && <span className="stat__note" data-testid="queue-position">{t.run.queuePosition(position)}</span>}
       </div>
       <div className="stat">
         <span className="stat__label">{t.run.progress}</span>

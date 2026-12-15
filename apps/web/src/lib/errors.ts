@@ -31,7 +31,11 @@ export function apiErrorText(t: Dict, e: unknown): string {
   if (!(e instanceof ApiError)) return e instanceof Error ? e.message : String(e);
   if (e.status === 0) return t.common.serverDown;
   if (e.code && t.errors[e.code]) {
-    const info = describeError(t, e.code, null)!;
+    // tham số đi kèm lỗi (giới hạn, số giây cần đợi...) nằm ngay trong body của phản hồi
+    const params = Object.fromEntries(
+      Object.entries(e.body).filter((entry): entry is [string, string | number | boolean] => ["string", "number", "boolean"].includes(typeof entry[1])),
+    );
+    const info = describeError(t, e.code, params)!;
     return `${info.title} ${info.help}`.trim();
   }
   return e.issues.map((i) => i.message).join(" ") || e.message;

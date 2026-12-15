@@ -16,13 +16,39 @@ export interface AppConfig {
   /** /data/media trong container, ./media khi chạy local. */
   mediaRoot: string;
   jobsRoot: string;
-  /** Số run chạy cùng lúc (ffmpeg/OpenCV rất nặng, mặc định 1). */
+  /**
+   * Số run chạy cùng lúc (mặc định 1; 0 = tạm dừng hàng đợi). Admin đổi được lúc đang chạy (app_settings
+   * `pipelineConcurrency`), giá trị này chỉ là mặc định khi admin chưa đặt.
+   */
   concurrency: number;
+  /** Server này có chạy hàng đợi không (PIPELINE_WORKER=0: chỉ phục vụ API, ví dụ khi chạy test hay bản thứ hai). */
+  pipelineWorker: boolean;
+  /** Số lần chạy chưa xong (đang chờ + đang chạy) tối đa của một tài khoản, khi tài khoản chưa có mức riêng. */
+  maxActiveRunsPerUser: number;
+  /** Số lần tự chạy tiếp một run sau khi server khởi động lại giữa chừng; quá số này thì đánh dấu gián đoạn. */
+  maxAutoResume: number;
+  /** Số luồng ffmpeg mỗi run (0 = tự chia: số lõi CPU / số run chạy cùng lúc). */
+  ffmpegThreads: number;
+  /** Giới hạn số request theo IP (RATE_LIMIT=0 để tắt, ví dụ khi chạy e2e). */
+  rateLimit: boolean;
+  alerts: {
+    /** Nhãn môi trường trong tin cảnh báo (production / staging...). */
+    env: string;
+    telegram: { token: string; chatId: string } | null;
+    /** Webhook nhận JSON { text, content } (Slack / Discord / Google Chat đều đọc được). */
+    webhookUrl: string | null;
+    /** Cảnh báo khi ổ chứa media còn ít hơn chừng này GB. */
+    diskFreeMinGb: number;
+    /** Cảnh báo khi run đầu hàng đợi đã chờ quá chừng này phút. */
+    queueWaitMin: number;
+  };
   db: {
     /** Chuỗi kết nối Postgres (Supabase Session pooler). */
     url: string | null;
     schema: string;
+    /** null = không dùng SSL (DB_SSL=0, ví dụ Postgres trong Docker khi chạy test). */
     sslCaFile: string | null;
+    ssl: boolean;
     poolSize: number;
   };
   /** Khoá mã hoá token trong profile (APP_SECRET). Đổi khoá = phải nhập lại token. */
@@ -70,6 +96,17 @@ function int(raw: string | undefined, fallback: number): number {
   return Number.isInteger(n) && n > 0 ? n : fallback;
 }
 
+/** Số nguyên >= 0 (0 có nghĩa), không thì fallback. */
+function count(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return raw?.trim() && Number.isInteger(n) && n >= 0 ? n : fallback;
+}
+
+/** Bật mặc định; chỉ tắt khi đặt rõ 0 / false / off. */
+function onByDefault(raw: string | undefined): boolean {
+  return !/^(0|false|no|off)$/i.test(raw?.trim() ?? "");
+}
+
 function flag(raw: string | undefined): boolean {
   return /^(1|true|yes|on)$/i.test(raw?.trim() ?? "");
 }
@@ -110,11 +147,26 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     pythonBin: env.PYTHON_BIN?.trim() || defaultPython(repoRoot),
     mediaRoot,
     jobsRoot: path.join(mediaRoot, "jobs"),
-    concurrency: int(env.PIPELINE_CONCURRENCY, 1),
+    concurrency: count(env.PIPELINE_CONCURRENCY, 1),
+    pipelineWorker: onByDefault(env.PIPELINE_WORKER),
+    maxActiveRunsPerUser: int(env.MAX_ACTIVE_RUNS_PER_USER, 2),
+    maxAutoResume: count(env.PIPELINE_MAX_AUTO_RESUME, 2),
+    ffmpegThreads: count(env.FFMPEG_THREADS, 0),
+    rateLimit: onByDefault(env.RATE_LIMIT),
+    alerts: {
+      env: env.ALERT_ENV?.trim() || (flag(env.STAGING_TOOLS) ? "staging" : "production"),
+      telegram: env.TELEGRAM_BOT_TOKEN?.trim() && env.TELEGRAM_CHAT_ID?.trim()
+        ? { token: env.TELEGRAM_BOT_TOKEN.trim(), chatId: env.TELEGRAM_CHAT_ID.trim() }
+        : null,
+      webhookUrl: env.ALERT_WEBHOOK_URL?.trim() || null,
+      diskFreeMinGb: count(env.ALERT_DISK_FREE_GB, 10),
+      queueWaitMin: count(env.ALERT_QUEUE_WAIT_MIN, 30),
+    },
     db: {
       url: env.DATABASE_URL?.trim() || null,
       schema: env.DB_SCHEMA?.trim() || "media",
       sslCaFile: env.DB_SSL_CA?.trim() || (existsSync(defaultCa) ? defaultCa : null),
+      ssl: onByDefault(env.DB_SSL),
       poolSize: int(env.DB_POOL_SIZE, 5),
     },
     appSecret: env.APP_SECRET?.trim() || null,

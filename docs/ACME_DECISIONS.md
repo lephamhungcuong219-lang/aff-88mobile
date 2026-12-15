@@ -113,6 +113,26 @@ Cấp VIP tự động theo credit đã tiêu trong 30 ngày gần nhất; VIP P
 - Số luồng CPU lúc đầu khoảng (số nhân ÷ 2), hoặc giới hạn số luồng của mỗi ffmpeg; không đặt bằng số nhân máy vì ffmpeg đã tự chạy nhiều luồng, và cần chừa tài nguyên cho API, database và SSE. Tăng dần theo số liệu đo được.
 - [ ] **Điều kiện bật VIP:** số liệu cho thấy user thường phải chờ lâu ở giờ cao điểm (ví dụ mức chờ 95% trước bước CPU vượt ~5 phút nhiều ngày liền) **và** đã có người dùng chạm hoặc gần chạm ngưỡng 300.000đ credit trả phí trong 30 ngày.
 
+### Giới hạn chạy cùng lúc, VIP và Enterprise (15/12)
+
+**Đã làm:**
+
+- Mỗi tài khoản có tối đa **2 lần chạy chưa xong** (đang chờ + đang chạy) cùng lúc. Đổi mặc định bằng `MAX_ACTIVE_RUNS_PER_USER`. Lần thứ 3 bị từ chối với lỗi `E_TOO_MANY_RUNS`, không giữ chỗ credit.
+- Mức riêng cho từng tài khoản: cột `users.max_active_runs`, đặt ở admin → Người dùng → "Số lần chạy cùng lúc" (1–50). Để trống thì dùng mặc định. Đây là chỗ cấu hình cho khách VIP / Enterprise khi bật.
+- Hàng đợi chung chia lượt công bằng: run của tài khoản đang có ít run chạy nhất được chạy trước, rồi đến run tạo sớm hơn.
+- Số run xử lý cùng lúc của cả server đổi được ngay ở admin → Hệ thống (0 = tạm dừng). Gợi ý theo máy: min(RAM ÷ 2,5 GB ; số lõi ÷ 4).
+- Rate limit cơ bản theo IP: OTP 5 lần / 10 phút, đăng nhập admin 10 lần / 15 phút, tạo run 20 lần / 10 phút, mọi request 600 / phút. Vượt thì trả `E_TOO_MANY_REQUESTS`.
+
+**Kế hoạch mở rộng (chưa làm):**
+
+- **VIP** (theo mục trên): khi bật, tăng `max_active_runs` (ví dụ 3–5) và thêm nhóm suất máy riêng trong hàng đợi. Hàng đợi hiện đã chọn run theo thứ tự công bằng, nên chỉ cần thêm "nhóm" vào câu chọn.
+- **Enterprise: liên hệ riêng, không tự đăng ký.** Mỗi hợp đồng cấu hình hạ tầng theo mức dùng thực của khách: số video mỗi ngày, giờ cao điểm, thời gian chờ cam kết.
+  - Đặt `max_active_runs` theo hợp đồng.
+  - Thêm máy xử lý riêng cho khách (một server worker với `PIPELINE_WORKER=1`, hoặc nhóm suất máy riêng khi hàng đợi có "nhóm").
+  - Có thể dùng key Gemini / Apify riêng của khách để không chung hạn mức với kho key của Acme.
+  - Báo giá phải gồm chi phí máy giữ sẵn. Mỗi suất xử lý ~4 lõi + ~2,5 GB RAM (đo trên run 4K), làm được ~40 video/giờ nếu chạy liên tục (~1,5 phút CPU / video).
+- Cần làm thêm trước khi bán Enterprise: chia hàng đợi theo nhóm (một server có thể chỉ nhận run của một nhóm), báo cáo mức dùng theo tài khoản, và trang liên hệ / form yêu cầu báo giá.
+
 | | Payment package | Hạng tài khoản (VIP…) |
 | --- | --- | --- |
 | Mua để làm gì | Nạp credit chạy + dung lượng cùng lúc | Nâng cấp tài khoản |

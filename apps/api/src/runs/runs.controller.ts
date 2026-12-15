@@ -114,6 +114,11 @@ export class RunsController {
     res.sendFile(file, { headers: { "cache-control": "no-cache" } });
   }
 
+  @Get("runs/:id/queue")
+  async queue(@CurrentUser() user: AuthedUser, @Param("id", ParseIntPipe) id: number) {
+    return { queue: await this.runs.queue(id, user.id) };
+  }
+
   @Post("runs/:id/cancel")
   @HttpCode(200)
   cancel(@CurrentUser() user: AuthedUser, @Param("id", ParseIntPipe) id: number) {

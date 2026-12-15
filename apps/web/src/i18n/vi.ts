@@ -278,6 +278,7 @@ const vi: Dict = {
     "compose.report": () => "Viết báo cáo",
   },
   run: {
+    queuePosition: (n: number) => (n === 1 ? "Chạy tiếp theo" : `Vị trí ${n} trong hàng đợi`),
     history: "Lịch sử",
     runN: (id: number) => `Lần chạy #${id}`,
     started: (when: string) => `Bắt đầu ${when}`,
@@ -428,6 +429,14 @@ const vi: Dict = {
     E_RETRY_SAME_CONFIG: {
       title: "Link này đã lỗi nhiều lần với đúng cấu hình này.",
       help: "Đổi cấu hình (ví dụ ít video hơn hoặc nới quy tắc) rồi chạy lại.",
+    },
+    E_TOO_MANY_RUNS: {
+      title: (p) => `Bạn đang có ${p.active ?? "nhiều"} lần chạy chưa xong (tối đa ${p.limit ?? 2} lần cùng lúc).`,
+      help: "Đợi một lần chạy xong, hoặc huỷ bớt ở trang Lịch sử, rồi thử lại.",
+    },
+    E_TOO_MANY_REQUESTS: {
+      title: "Bạn thao tác quá nhanh.",
+      help: (p) => (typeof p.retryAfterS === "number" && p.retryAfterS >= 90 ? `Thử lại sau ${Math.ceil(p.retryAfterS / 60)} phút.` : `Thử lại sau ${p.retryAfterS ?? 60} giây.`),
     },
   },
   errorUnknown: (code: string) => `Lỗi ${code}.`,

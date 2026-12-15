@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
-import { Inject, Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from "@nestjs/common";
+import { Inject, Injectable, Logger, type OnApplicationShutdown, type OnModuleInit } from "@nestjs/common";
 import postgres, { type Sql } from "postgres";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { MIGRATIONS } from "./migrations.js";
 
 /** Kết nối Postgres (Supabase) và tự chạy migration khi khởi động. */
 @Injectable()
-export class DbService implements OnModuleInit, OnModuleDestroy {
+export class DbService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(DbService.name);
   readonly sql: Sql;
   readonly schema: string;
@@ -16,7 +16,7 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
     if (!/^[a-z_][a-z0-9_]*$/.test(db.schema)) throw new Error(`DB_SCHEMA không hợp lệ: ${db.schema}`);
     this.schema = db.schema;
 
-    const ssl = db.sslCaFile
+    const ssl = db.ssl && db.sslCaFile
       ? { ca: readFileSync(db.sslCaFile, "utf8"), rejectUnauthorized: true }
       : undefined;
     const options = {
@@ -52,7 +52,11 @@ export class DbService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  async onModuleDestroy(): Promise<void> {
+  /**
+   * Đóng kết nối ở bước cuối cùng khi tắt server (sau beforeApplicationShutdown): hàng đợi còn cần DB để đưa
+   * các run đang chạy về "chờ". Đóng ở onModuleDestroy thì DB đã đóng trước khi hàng đợi kịp lưu.
+   */
+  async onApplicationShutdown(): Promise<void> {
     await this.sql.end({ timeout: 5 });
   }
 }

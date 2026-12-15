@@ -1,6 +1,8 @@
 import { appendFile, mkdir, readdir } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import path from "node:path";
-import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
+import { Inject, Injectable, Logger, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
+import type { ReservedSql } from "postgres";
 import { Subject } from "rxjs";
 import {
   PROFILE_SECRETS,
@@ -21,11 +23,15 @@ import {
   type StepKey,
   type StepProgress,
   type ErrorParams,
+  type QueueRunDto,
 } from "@media/shared";
 import { ApifyError, ApifyService } from "../apify/apify.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { StorageService } from "../billing/storage.service.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
+import { SettingsService } from "../billing/settings.service.js";
+import { DbService } from "../db/db.service.js";
+import { AlertsService } from "../system/alerts.service.js";
 import { AcmeKeysService, type KeyLease } from "../profiles/acme-keys.service.js";
 import { ProfilesService, type ProfileSecrets } from "../profiles/profiles.service.js";
 import { RunsRepository, type StepPatch } from "../runs/runs.repository.js";
@@ -34,6 +40,16 @@ import { jobPaths, paramEnv, scriptCommand } from "./step-commands.js";
 
 /** Ghi tiến độ / dòng log mới nhất vào DB tối đa mỗi chừng này (DB ở xa, mỗi lệnh ~vài trăm ms). */
 const PERSIST_EVERY_MS = 2000;
+/** Khoá advisory của Postgres: chỉ một server giữ hàng đợi (chạy run) một lúc. */
+const QUEUE_LOCK_KEY = 72_610_001;
+/** Nhịp xem hàng đợi trong DB (run mới tạo thì được gọi ngay, nhịp này chỉ là dự phòng). */
+const POLL_MS = 5000;
+/** Server chưa giữ được hàng đợi (server cũ còn chạy lúc deploy): thử lại sau chừng này. */
+const LEAD_RETRY_MS = 15_000;
+/** Lúc tắt server: đợi các run đang chạy dừng và lưu trạng thái tối đa chừng này. */
+const SHUTDOWN_WAIT_MS = 20_000;
+/** Mã lỗi do hệ thống (không phải do link, key hay câu trả lời của AI): gửi cảnh báo cho admin. */
+const SYSTEM_ERROR_CODES = new Set(["E_UNEXPECTED", "E_FAILED", "E_INPUT", "E_ACME_KEYS", "E_INTERRUPTED", "E_DISK", "E_OOM"]);
 
 interface StepOutcome {
   ok: boolean;
@@ -43,99 +59,331 @@ interface StepOutcome {
 }
 
 /**
- * Chạy các run theo hàng đợi (mặc định một run một lúc), từng bước theo thứ tự trong STEPS.
- * Trạng thái được lưu vào DB (lịch sử) và đẩy realtime qua `events$` (SSE).
+ * Hàng đợi chạy run, từng bước theo thứ tự trong STEPS. Trạng thái lưu vào DB và đẩy realtime qua `events$` (SSE).
+ *
+ * Hàng đợi nằm trong DB (runs.status = queued), không nằm trong bộ nhớ: server khởi động lại không mất run nào.
+ * - Chỉ một server chạy run một lúc: server nào giữ được khoá advisory QUEUE_LOCK_KEY thì chạy (server khác chỉ
+ *   phục vụ API, run mới vẫn vào hàng đợi trong DB).
+ * - Chọn run tiếp theo công bằng: ưu tiên tài khoản đang có ít run chạy nhất, rồi tới run tạo sớm nhất.
+ * - Số run chạy cùng lúc: admin đổi được lúc đang chạy (app_settings pipelineConcurrency), 0 = tạm dừng.
+ * - Tắt server bình thường (deploy): run đang chạy dừng bước hiện tại và quay về hàng đợi, khởi động lên chạy tiếp
+ *   từ chính bước đó. Server chết đột ngột: lúc khởi động, run "running" mồ côi cũng được chạy tiếp từ bước dở,
+ *   tối đa PIPELINE_MAX_AUTO_RESUME lần (phòng run làm sập server lặp lại), quá thì đánh dấu gián đoạn.
  */
 @Injectable()
-export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy {
+export class PipelineService implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private readonly logger = new Logger(PipelineService.name);
-  private readonly queue: number[] = [];
-  private readonly active = new Map<number, AbortController>();
+  private readonly active = new Map<number, { controller: AbortController; userId: number | null; done: Promise<void> }>();
   /** Mọi sự kiện của mọi run; controller lọc theo id. */
   readonly events$ = new Subject<{ runId: number; event: RunEvent }>();
   private shuttingDown = false;
+  /** Kết nối giữ khoá hàng đợi (null: server này chưa / không giữ hàng đợi). */
+  private lockConn: ReservedSql | null = null;
+  private pollTimer: NodeJS.Timeout | null = null;
+  private leadTimer: NodeJS.Timeout | null = null;
+  private pumping = false;
+  private pumpAgain = false;
+  /** Số run chạy cùng lúc đang áp dụng (đọc lại từ app_settings mỗi lần xem hàng đợi). */
+  private concurrencyNow: number;
 
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
+    private readonly db: DbService,
     private readonly runs: RunsRepository,
     private readonly apify: ApifyService,
     private readonly profiles: ProfilesService,
     private readonly acmeKeys: AcmeKeysService,
     private readonly billing: BillingService,
     private readonly storage: StorageService,
-  ) {}
+    private readonly settings: SettingsService,
+    private readonly alerts: AlertsService,
+  ) {
+    this.concurrencyNow = config.concurrency;
+  }
 
-  /** Run còn "queued"/"running" từ lần chạy server trước: process đã mất, đánh dấu bị gián đoạn. */
   async onApplicationBootstrap(): Promise<void> {
-    const stale = await this.runs.listByStatus(["queued", "running"]);
-    for (const { id } of stale) {
-      for (const step of await this.runs.getStepRows(id)) {
-        if (step.status === "running") {
-          await this.runs.updateStep(id, step.step_key, {
-            status: "failed",
-            errorCode: "E_INTERRUPTED",
-            errorMessage: "Server khởi động lại khi bước này đang chạy",
-          });
-        }
-      }
-      await this.runs.skipPendingSteps(id);
-      await this.runs.updateRun(id, {
-        status: "interrupted",
-        errorCode: "E_INTERRUPTED",
-        errorMessage: "Server khởi động lại khi run chưa xong",
-        finishedAt: new Date(),
-      });
-      await this.finalize(id);
+    if (!this.config.pipelineWorker) {
+      this.logger.warn("PIPELINE_WORKER=0: server này không chạy run, run mới chỉ vào hàng đợi trong DB");
+      return;
     }
-    if (stale.length) this.logger.warn(`Đánh dấu ${stale.length} run bị gián đoạn: ${stale.map((r) => r.id).join(", ")}`);
+    if (!(await this.tryLead())) {
+      this.logger.warn("Một server khác đang giữ hàng đợi: server này chỉ phục vụ API, sẽ thử giữ lại hàng đợi định kỳ");
+      this.leadTimer = setInterval(() => {
+        void this.tryLead().then((ok) => {
+          if (ok && this.leadTimer) {
+            clearInterval(this.leadTimer);
+            this.leadTimer = null;
+          }
+        });
+      }, LEAD_RETRY_MS);
+    }
   }
 
-  onModuleDestroy(): void {
+  /** Server này đang giữ hàng đợi (chạy run). */
+  get leader(): boolean {
+    return !!this.lockConn;
+  }
+
+  private async tryLead(): Promise<boolean> {
+    if (this.lockConn || this.shuttingDown) return !!this.lockConn;
+    let conn: ReservedSql | null = null;
+    try {
+      conn = await this.db.sql.reserve();
+      const [row] = await conn<{ ok: boolean }[]>`select pg_try_advisory_lock(${QUEUE_LOCK_KEY}) as ok`;
+      if (!row?.ok) {
+        conn.release();
+        return false;
+      }
+    } catch (err) {
+      conn?.release();
+      this.logger.warn(`Không giữ được hàng đợi: ${(err as Error).message}`);
+      return false;
+    }
+    this.lockConn = conn;
+    this.logger.log("Server này giữ hàng đợi xử lý");
+    await this.recover();
+    this.pollTimer = setInterval(() => void this.tick(), POLL_MS);
+    void this.pump();
+    return true;
+  }
+
+  /** Nhịp định kỳ: giữ kết nối khoá còn sống (mất kết nối = mất khoá) rồi xem hàng đợi. */
+  private async tick(): Promise<void> {
+    if (!this.lockConn) return;
+    try {
+      await this.lockConn`select 1`;
+    } catch (err) {
+      // mất kết nối giữ khoá: server khác có thể đã giữ hàng đợi; không nhận run mới nữa, thử giữ lại sau
+      void this.alerts.record("error", "pipeline.lock_lost", `Mất kết nối giữ hàng đợi: ${(err as Error).message}`, {}, { fingerprint: "pipeline.lock_lost" });
+      this.lockConn = null;
+      if (this.pollTimer) clearInterval(this.pollTimer);
+      this.pollTimer = null;
+      this.leadTimer ??= setInterval(() => {
+        void this.tryLead().then((ok) => {
+          if (ok && this.leadTimer) {
+            clearInterval(this.leadTimer);
+            this.leadTimer = null;
+          }
+        });
+      }, LEAD_RETRY_MS);
+      return;
+    }
+    await this.pump();
+  }
+
+  /**
+   * Lúc vừa giữ hàng đợi: run "running" là mồ côi (server trước chết khi đang chạy, khoá đã nhả).
+   * Đưa bước đang dở về "chờ" để chạy tiếp từ đó; quá số lần tự chạy tiếp thì đánh dấu gián đoạn như trước.
+   * Run "queued" không cần làm gì: vẫn nằm trong hàng đợi.
+   */
+  private async recover(): Promise<void> {
+    const orphans = await this.db.sql<{ id: string; restarts: number; user_id: string | null }[]>`
+      select id, restarts, user_id from runs where status = 'running' order by id`;
+    const resumed: number[] = [];
+    const interrupted: number[] = [];
+    for (const row of orphans) {
+      const id = Number(row.id);
+      if (row.restarts >= this.config.maxAutoResume) {
+        await this.markInterrupted(id);
+        interrupted.push(id);
+        continue;
+      }
+      await this.resetUnfinishedSteps(id);
+      await this.db.sql`update runs set status = 'queued', restarts = restarts + 1, current_step = null where id = ${id}`;
+      await this.emitRun(id);
+      resumed.push(id);
+    }
+    const queued = await this.db.sql<{ n: number }[]>`select count(*)::int as n from runs where status = 'queued'`;
+    if (resumed.length) this.logger.warn(`Server khởi động lại giữa chừng: chạy tiếp ${resumed.length} run (${resumed.join(", ")})`);
+    if (interrupted.length) {
+      void this.alerts.record("error", "run.interrupted",
+        `Run ${interrupted.join(", ")} làm server khởi động lại quá ${this.config.maxAutoResume} lần: đã dừng, người dùng cần chạy tiếp tay`,
+        { runs: interrupted });
+    }
+    this.logger.log(`Hàng đợi: ${queued[0]?.n ?? 0} run đang chờ`);
+  }
+
+  /** Bước đang chạy / bị dừng giữa chừng về lại "chờ" (xoá kết quả dở của lần chạy bị cắt). */
+  private async resetUnfinishedSteps(runId: number): Promise<void> {
+    await this.db.sql`
+      update run_steps set status = 'pending', started_at = null, finished_at = null, duration_ms = null,
+        exit_code = null, error_code = null, error_params = null, error_message = null, progress = null,
+        last_log = 'Server khởi động lại giữa chừng: bước này sẽ chạy lại'
+      where run_id = ${runId} and status in ('running', 'cancelled')`;
+  }
+
+  private async markInterrupted(id: number): Promise<void> {
+    for (const step of await this.runs.getStepRows(id)) {
+      if (step.status === "running") {
+        await this.runs.updateStep(id, step.step_key, {
+          status: "failed",
+          errorCode: "E_INTERRUPTED",
+          errorMessage: "Server khởi động lại khi bước này đang chạy",
+        });
+      }
+    }
+    await this.runs.skipPendingSteps(id);
+    await this.runs.updateRun(id, {
+      status: "interrupted",
+      errorCode: "E_INTERRUPTED",
+      errorMessage: "Server khởi động lại nhiều lần khi run chưa xong",
+      finishedAt: new Date(),
+    });
+    await this.finalize(id);
+    await this.emitRun(id);
+  }
+
+  /** Tắt server (deploy, docker stop): dừng các run đang chạy và đưa chúng về hàng đợi để chạy tiếp sau. */
+  async beforeApplicationShutdown(): Promise<void> {
     this.shuttingDown = true;
-    for (const controller of this.active.values()) controller.abort();
+    if (this.pollTimer) clearInterval(this.pollTimer);
+    if (this.leadTimer) clearInterval(this.leadTimer);
+    const running = [...this.active.values()];
+    for (const run of running) run.controller.abort(SHUTDOWN);
+    if (running.length) {
+      this.logger.warn(`Tắt server: đưa ${running.length} run đang chạy về hàng đợi`);
+      await Promise.race([
+        Promise.allSettled(running.map((r) => r.done)),
+        new Promise((resolve) => setTimeout(resolve, SHUTDOWN_WAIT_MS)),
+      ]);
+    }
+    if (this.lockConn) {
+      await this.lockConn`select pg_advisory_unlock(${QUEUE_LOCK_KEY})`.catch(() => undefined);
+      this.lockConn.release();
+      this.lockConn = null;
+    }
   }
 
-  enqueue(runId: number): void {
-    this.queue.push(runId);
-    this.pump();
+  /** Có run mới vào hàng đợi (hoặc vừa có chỗ trống): xem hàng đợi ngay thay vì đợi nhịp định kỳ. */
+  enqueue(_runId?: number): void {
+    void this.pump();
   }
 
-  isActive(runId: number): boolean {
-    return this.active.has(runId) || this.queue.includes(runId);
+  /** Run đang chạy trên server này. */
+  isRunningHere(runId: number): boolean {
+    return this.active.has(runId);
+  }
+
+  /** Có run nào trong danh sách còn chưa xong (đang chờ hoặc đang chạy). */
+  async anyActive(ids: number[]): Promise<boolean> {
+    if (!ids.length) return false;
+    if (ids.some((id) => this.active.has(id))) return true;
+    const [row] = await this.db.sql<{ n: number }[]>`
+      select count(*)::int as n from runs where id = any(${ids}::bigint[]) and status in ('queued', 'running')`;
+    return (row?.n ?? 0) > 0;
   }
 
   /** Huỷ run đang chờ hoặc đang chạy. Trả về false nếu run không còn hoạt động. */
   async cancel(runId: number): Promise<boolean> {
-    const index = this.queue.indexOf(runId);
-    if (index >= 0) {
-      this.queue.splice(index, 1);
-      await this.runs.skipPendingSteps(runId);
-      await this.runs.updateRun(runId, { status: "cancelled", finishedAt: new Date() });
-      await this.finalize(runId);
-      await this.emitRun(runId);
+    const run = this.active.get(runId);
+    if (run) {
+      run.controller.abort();
       return true;
     }
-    const controller = this.active.get(runId);
-    if (!controller) return false;
-    controller.abort();
+    // run đang chờ: đổi trạng thái có điều kiện, server giữ hàng đợi sẽ không chọn nó nữa
+    const [row] = await this.db.sql<{ id: string }[]>`
+      update runs set status = 'cancelled', finished_at = now(), current_step = null
+      where id = ${runId} and status = 'queued' returning id`;
+    if (!row) return false;
+    await this.runs.skipPendingSteps(runId);
+    await this.runs.updateRun(runId, { status: "cancelled", finishedAt: new Date() });
+    await this.finalize(runId);
+    await this.emitRun(runId);
     return true;
   }
 
-  private pump(): void {
-    while (!this.shuttingDown && this.active.size < this.config.concurrency && this.queue.length) {
-      const runId = this.queue.shift()!;
-      const controller = new AbortController();
-      this.active.set(runId, controller);
-      void this.execute(runId, controller.signal)
-        .catch((err) => this.logger.error(`Run ${runId} lỗi ngoài dự kiến: ${(err as Error).stack ?? err}`))
-        .finally(() => {
-          this.active.delete(runId);
-          this.pump();
-        });
+  /** Số run chạy cùng lúc đang áp dụng. */
+  async concurrency(): Promise<number> {
+    const s = await this.settings.get();
+    return s.pipelineConcurrency ?? this.config.concurrency;
+  }
+
+  /** Số luồng ffmpeg cho mỗi run: đặt sẵn, hoặc chia đều số lõi cho số run chạy cùng lúc. */
+  ffmpegThreads(): number {
+    if (this.config.ffmpegThreads > 0) return this.config.ffmpegThreads;
+    return Math.max(1, Math.floor(availableParallelism() / Math.max(1, this.concurrencyNow)));
+  }
+
+  /** Các run đang chạy và đang chờ (theo thứ tự sẽ được chạy), cho trang admin. */
+  async snapshot(): Promise<{ running: QueueRunDto[]; queued: QueueRunDto[] }> {
+    const rows = await this.db.sql<
+      { id: string; user_id: string | null; status: "queued" | "running"; created_at: Date; started_at: Date | null; current_step: string | null; restarts: number }[]
+    >`
+      select r.id, r.user_id, r.status, r.created_at, r.started_at, r.current_step, r.restarts from runs r
+      where r.status in ('queued', 'running')
+      order by r.status = 'running' desc,
+        (select count(*) from runs x where x.status = 'running' and x.user_id is not distinct from r.user_id), r.id`;
+    const dto = (r: (typeof rows)[number]): QueueRunDto => ({
+      id: Number(r.id),
+      userId: r.user_id ? Number(r.user_id) : null,
+      status: r.status,
+      createdAt: r.created_at.toISOString(),
+      startedAt: r.started_at?.toISOString() ?? null,
+      currentStep: r.current_step,
+      restarts: r.restarts,
+    });
+    return { running: rows.filter((r) => r.status === "running").map(dto), queued: rows.filter((r) => r.status === "queued").map(dto) };
+  }
+
+  /** Vị trí trong hàng đợi (1 = sẽ chạy tiếp theo) của run đang chờ; null nếu không đang chờ. */
+  async queuePosition(runId: number): Promise<{ position: number; running: number; concurrency: number } | null> {
+    const { running, queued } = await this.snapshot();
+    const index = queued.findIndex((r) => r.id === runId);
+    if (index < 0) return null;
+    return { position: index + 1, running: running.length, concurrency: this.concurrencyNow };
+  }
+
+  /** Chọn và chạy run tiếp theo tới khi đủ số run chạy cùng lúc. Gọi chồng nhau thì gộp lại thành một lượt nữa. */
+  private async pump(): Promise<void> {
+    if (!this.lockConn || this.shuttingDown) return;
+    if (this.pumping) {
+      this.pumpAgain = true;
+      return;
+    }
+    this.pumping = true;
+    try {
+      do {
+        this.pumpAgain = false;
+        this.concurrencyNow = await this.concurrency();
+        while (this.leader && !this.shuttingDown && this.active.size < this.concurrencyNow) {
+          const busy = [...this.active.keys()];
+          // công bằng: tài khoản đang có ít run chạy nhất trước, rồi tới run tạo sớm nhất
+          const [next] = await this.db.sql<{ id: string; user_id: string | null }[]>`
+            select r.id, r.user_id from runs r
+            where r.status = 'queued' and not (r.id = any(${busy}::bigint[]))
+            order by (select count(*) from runs x where x.status = 'running' and x.user_id is not distinct from r.user_id), r.id
+            limit 1`;
+          if (!next) break;
+          this.start(Number(next.id), next.user_id ? Number(next.user_id) : null);
+        }
+      } while (this.pumpAgain);
+    } catch (err) {
+      this.logger.error(`Lỗi khi xem hàng đợi: ${(err as Error).message}`);
+    } finally {
+      this.pumping = false;
     }
   }
 
+  private start(runId: number, userId: number | null): void {
+    const controller = new AbortController();
+    const done = this.execute(runId, controller.signal)
+      .catch((err) => {
+        this.logger.error(`Run ${runId} lỗi ngoài dự kiến: ${(err as Error).stack ?? err}`);
+        void this.alerts.record("error", "run.crash", `Run ${runId} lỗi ngoài dự kiến: ${(err as Error).message}`, { runId },
+          { fingerprint: `run.crash:${(err as Error).message.slice(0, 120)}` });
+      })
+      .finally(() => {
+        this.active.delete(runId);
+        void this.pump();
+      });
+    this.active.set(runId, { controller, userId, done });
+  }
+
   private async execute(runId: number, signal: AbortSignal): Promise<void> {
+    // nhận run có điều kiện: run vừa bị huỷ lúc còn chờ thì bỏ qua
+    const [claimed] = await this.db.sql<{ id: string }[]>`
+      update runs set status = 'running' where id = ${runId} and status = 'queued' returning id`;
+    if (!claimed) return;
     const row = await this.runs.getRow(runId);
     if (!row) return;
     const jobId = row.job_id ?? `run-${runId}`;
@@ -144,7 +392,7 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
     // đọc token một lần lúc bắt đầu: sửa / xoá profile giữa chừng không ảnh hưởng run đang chạy
     const profile = await this.profiles.secretsFor(row.profile_id ? Number(row.profile_id) : null);
     const startedAt = new Date();
-    await this.runs.updateRun(runId, { status: "running", startedAt });
+    await this.db.sql`update runs set started_at = coalesce(started_at, ${startedAt}) where id = ${runId}`;
     await this.emitRun(runId);
 
     const logsDir = path.join(this.config.jobsRoot, jobId, "logs");
@@ -245,8 +493,22 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       }
     }
 
+    // tắt server giữa chừng (deploy): không tính là huỷ, đưa run về hàng đợi để chạy tiếp từ bước đang dở
+    if (cancelled && signal.reason === SHUTDOWN) {
+      await this.resetUnfinishedSteps(runId);
+      await this.runs.updateRun(runId, { status: "queued", currentStep: null });
+      await this.emitRun(runId);
+      this.logger.log(`Run ${runId}: tạm dừng vì tắt server, sẽ chạy tiếp khi server lên lại`);
+      return;
+    }
     const finishedAt = new Date();
     const base = { finishedAt, durationMs: finishedAt.getTime() - startedAt.getTime(), currentStep: null };
+    if (failed && SYSTEM_ERROR_CODES.has(failed.code ?? "E_UNEXPECTED")) {
+      void this.alerts.record("error", "run.failed",
+        `Run ${runId} lỗi hệ thống ở bước ${failed.step} (${failed.code ?? "?"}): ${(failed.message ?? "").slice(0, 300)}`,
+        { runId, step: failed.step, code: failed.code },
+        { fingerprint: `run.failed:${failed.step}:${failed.code}` });
+    }
     if (failed || cancelled) {
       await this.runs.skipPendingSteps(runId);
       await this.runs.updateRun(runId, failed
@@ -335,6 +597,8 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
           ...profileEnv(ctx.profile),
           // một lần gọi Gemini cho mỗi lần chạy bước (mỗi video), app lo việc chạy lại (retry.ts)
           GEMINI_ANSWER_ATTEMPTS: "1",
+          // chia lõi CPU giữa các run chạy cùng lúc (post_process/encoding.py)
+          FFMPEG_THREADS: String(this.ffmpegThreads()),
           PYTHONPATH: this.config.postProcessRoot,
           PYTHONUNBUFFERED: "1",
           PYTHONIOENCODING: "utf-8",
@@ -402,6 +666,8 @@ export class PipelineService implements OnApplicationBootstrap, OnModuleDestroy 
       await this.billing.settleRun(runId);
     } catch (err) {
       this.logger.error(`Run ${runId}: lỗi khi tính phí: ${(err as Error).stack ?? err}`);
+      void this.alerts.record("error", "billing.settle", `Run ${runId}: lỗi khi tính phí: ${(err as Error).message}`, { runId },
+        { fingerprint: "billing.settle" });
     }
     try {
       const job = jobId ?? (await this.runs.getRow(runId))?.job_id;
@@ -480,6 +746,9 @@ class LiveStep {
 }
 
 export const STEP_COUNT = STEPS.length;
+
+/** Lý do huỷ khi tắt server: run quay về hàng đợi thay vì bị huỷ. */
+const SHUTDOWN = Symbol("shutdown");
 
 /** Biến môi trường cho script từ key của profile (GEMINI_API_KEY...). Key trống = "" để không lấy nhầm từ .env. */
 function profileEnv(profile: ProfileSecrets | null): Record<string, string> {

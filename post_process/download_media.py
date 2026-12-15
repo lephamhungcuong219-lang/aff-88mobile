@@ -28,8 +28,10 @@ from urllib.error import URLError
 
 try:  # python -m post_process.download_media
     from post_process.errors import E_DOWNLOAD, E_FFMPEG, E_INPUT, ScriptError, fail
+    from post_process.encoding import ffmpeg_threads
 except ImportError:  # python post_process/download_media.py
     from errors import E_DOWNLOAD, E_FFMPEG, E_INPUT, ScriptError, fail
+    from encoding import ffmpeg_threads
 
 # Douyin's CDN rejects requests without a browser-like User-Agent and Referer.
 HEADERS = {
@@ -92,7 +94,7 @@ def reencode_to_h264(source: Path, target: Path) -> None:
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-i", str(source),
         "-map", "0:v:0", "-map", "0:a?",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", *ffmpeg_threads(),
         "-c:a", "aac", "-b:a", "192k",
         "-movflags", "+faststart",
         str(tmp),

@@ -9,9 +9,13 @@ export interface AppSettings {
   acmeMonthlyCap: number;
   /** Admin tạm tắt key của Acme. */
   acmeKeysPaused: boolean;
+  /** Số run chạy cùng lúc (0 = tạm dừng hàng đợi). null = theo PIPELINE_CONCURRENCY của server. */
+  pipelineConcurrency: number | null;
 }
 
-const DEFAULTS: AppSettings = { acmeMonthlyCap: ACME_MONTHLY_CAP_DEFAULT, acmeKeysPaused: false };
+const DEFAULTS: AppSettings = { acmeMonthlyCap: ACME_MONTHLY_CAP_DEFAULT, acmeKeysPaused: false, pipelineConcurrency: null };
+/** Trần an toàn cho số run chạy cùng lúc đặt từ trang admin. */
+export const MAX_PIPELINE_CONCURRENCY = 32;
 
 /** Cài đặt vận hành chỉnh được từ trang admin (bảng app_settings). */
 @Injectable()
@@ -27,6 +31,9 @@ export class SettingsService {
     for (const { key, value } of rows) {
       if (key === "acmeMonthlyCap" && typeof value === "number" && value >= 0) out.acmeMonthlyCap = value;
       if (key === "acmeKeysPaused" && typeof value === "boolean") out.acmeKeysPaused = value;
+      if (key === "pipelineConcurrency" && typeof value === "number" && Number.isInteger(value) && value >= 0) {
+        out.pipelineConcurrency = Math.min(value, MAX_PIPELINE_CONCURRENCY);
+      }
     }
     return out;
   }
@@ -34,6 +41,10 @@ export class SettingsService {
   async set(patch: Partial<AppSettings>): Promise<AppSettings> {
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
+      if (value === null) {
+        await this.db.sql`delete from app_settings where key = ${key}`;
+        continue;
+      }
       await this.db.sql`
         insert into app_settings (key, value, updated_at) values (${key}, ${this.db.sql.json(value as never)}, now())
         on conflict (key) do update set value = excluded.value, updated_at = now()`;

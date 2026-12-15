@@ -10,6 +10,16 @@ const config = loadConfig();
 const app = await NestFactory.create(AppModule, { bufferLogs: false });
 if (config.corsOrigins.length) app.enableCors({ origin: config.corsOrigins });
 app.enableShutdownHooks();
+// lỗi lọt ra ngoài mọi try/catch: ghi sự kiện hệ thống + cảnh báo thay vì im lặng
+{
+  const { AlertsService } = await import("./system/alerts.service.js");
+  const alerts = app.get(AlertsService);
+  process.on("unhandledRejection", (reason) => {
+    const err = reason instanceof Error ? reason : new Error(String(reason));
+    void alerts.record("error", "process.unhandled", `Promise lỗi không được xử lý: ${err.message}`,
+      { stack: err.stack?.split("\n").slice(0, 8).join("\n") ?? null }, { fingerprint: `process.unhandled:${err.message.slice(0, 80)}` });
+  });
+}
 await app.listen(config.port, config.host);
 
 const logger = new Logger("main");

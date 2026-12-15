@@ -1,5 +1,7 @@
 # n8n-media
 
+App Acme (`apps/api`, `apps/web`): xem "Deploy app Acme" bên dưới.
+
 n8n (kèm ffmpeg, bật Execute Command) chạy bằng Docker, dùng Supabase PostgreSQL làm database.
 Trên VPS có Caddy làm reverse proxy và tự cấp HTTPS (Let's Encrypt).
 
@@ -12,11 +14,61 @@ Internet ──443──> Caddy ─── <N8N_HOST> ──> n8n:5678 ──SSL�
 
 Xem, tải và xoá video thành phẩm: trang Results / Run của `apps/web` (người dùng) và `/acmeemca/kratos` (dev).
 
-## Chạy local
+## Deploy app Acme (api + web) bằng Docker
+
+```
+Internet ──443──> Caddy ── <APP_HOST> ──> web:3000 (Next.js) ──/api──> api:4000 (NestJS + Python/ffmpeg) ──SSL──> Supabase (schema media)
+                                                                         └── ./media -> /data/media (video của các run)
+```
+
+Image: `apps/api/Dockerfile` (API + post_process + ffmpeg + OpenCV), `apps/web/Dockerfile` (Next.js standalone).
+Cả hai build từ thư mục gốc repo; `docker compose` làm việc này.
+
+1. VPS: xem phần "Deploy lên VPS" bên dưới (Docker, firewall, A record về IP của VPS).
+2. `.env`:
+   - `APP_HOST`, `COMPOSE_PROFILES=proxy`
+   - `DATABASE_URL`, `APP_SECRET`, `ADMIN_TOKEN`, `SEPAY_WEBHOOK_APIKEY`
+   - **để trống `STAGING_TOOLS`** (bật thì ai cũng đăng nhập dev và mô phỏng thanh toán được)
+   - kênh cảnh báo: `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` hoặc `ALERT_WEBHOOK_URL`
+   - số run chạy cùng lúc `PIPELINE_CONCURRENCY` (xem "Cỡ máy")
+3. Migration (API cũng tự chạy lúc khởi động; chạy trước để thấy kết quả):
+   ```bash
+   docker compose build api
+   docker compose run --rm --no-deps api node apps/api/dist/db/migrate.js --dry-run
+   docker compose run --rm --no-deps api node apps/api/dist/db/migrate.js
+   ```
+4. `docker compose up -d --build` rồi `docker compose ps` (api và web phải `healthy`).
+5. Cập nhật code: `git pull && docker compose up -d --build`.
+   Run đang chạy được dừng và đưa về hàng đợi (`stop_grace_period: 60s`), server mới chạy tiếp từ bước đang dở.
+
+**Khởi động lại / server sập.** Hàng đợi nằm trong database. Run đang chờ vẫn chờ. Run đang chạy khi server sập được
+chạy tiếp từ bước dở, tối đa `PIPELINE_MAX_AUTO_RESUME` (2) lần; quá số lần đó thì đánh dấu gián đoạn (không trừ tiền)
+và báo admin. Chỉ một server giữ hàng đợi (khoá trong Postgres); server thứ hai chỉ phục vụ API.
+
+**Cỡ máy.** Một run dùng hết số lõi được chia khi mã hoá video và cần ~2,5 GB RAM lúc ghép video 4K. Các bước chờ
+Apify / Gemini / đọc lời thoại gần như không tốn CPU. Số run chạy cùng lúc gợi ý = min(RAM ÷ 2,5 GB ; số lõi ÷ 4),
+ví dụ 8 lõi / 16 GB → 2. Đổi ngay ở admin → Hệ thống (0 = tạm dừng). Mỗi run được chia `số lõi ÷ số run cùng lúc`
+luồng ffmpeg (`FFMPEG_THREADS` để đặt cố định).
+
+**Theo dõi lỗi.**
+- Admin → Hệ thống liệt kê sự cố: lỗi API 5xx, run lỗi do hệ thống, ổ đĩa sắp đầy, hàng đợi chờ quá
+  `ALERT_QUEUE_WAIT_MIN` phút, chạm 80% / 100% trần chi phí key Acme, mất kết nối database. Cùng sự cố gộp làm một;
+  cảnh báo gửi lại sau 30 phút nếu còn.
+- Telegram: tạo bot bằng @BotFather, nhắn bot một tin, lấy chat id ở `https://api.telegram.org/bot<token>/getUpdates`.
+- Theo dõi từ bên ngoài (server chết hẳn thì không tự báo được): UptimeRobot / Better Stack gọi
+  `https://<APP_HOST>/api/health` mỗi 1–5 phút. Trả 503 khi mất database.
+
+**Test.**
+- API: `cd apps/api && pnpm test` (tự dựng Postgres trong Docker).
+- Giao diện: `cd apps/web && node e2e/build.ts && pnpm exec playwright test`.
+
+n8n cũ vẫn chạy được: thêm `n8n` vào `COMPOSE_PROFILES` và bỏ comment khối `{$N8N_HOST}` trong `Caddyfile`.
+
+## Chạy local (n8n cũ)
 
 ```bash
 cp .env.example .env   # điền Supabase + encryption key, dùng khối "Local"
-docker compose up -d --build
+COMPOSE_PROFILES=n8n docker compose up -d --build n8n   # n8n nằm trong profile "n8n"
 docker compose logs -f n8n
 ```
 
@@ -51,7 +103,7 @@ Nếu `n8n_data/` được copy từ máy khác (có sẵn file bên trong), cho
 ```bash
 cp .env.example .env && nano .env
 ```
-- `COMPOSE_PROFILES=proxy`
+- `COMPOSE_PROFILES=proxy,n8n` (n8n giờ nằm trong profile `n8n`)
 - Điền thông tin Supabase.
 - `N8N_ENCRYPTION_KEY` **phải giống** key đang dùng ở local (DB đã mã hoá credentials bằng key đó).
 - Dùng khối "VPS": `N8N_HOST`, `N8N_WEBHOOK_URL`, `N8N_EDITOR_BASE_URL` = domain của bạn.
