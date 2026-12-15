@@ -303,4 +303,33 @@ export const MIGRATIONS: string[] = [
   create index feedback_run_idx on feedback (run_id, created_at desc);
   create index feedback_created_idx on feedback (created_at desc);
   `,
+  /* 13: phản hồi kèm ngữ cảnh (CTA nào, bước lỗi, mã lỗi) và trạng thái xử lý của Acme (lời nhắn gửi lại người dùng).
+     run_incidents: sự cố hệ thống tự phát hiện (video thiếu file final), để admin chủ động xử lý dù người dùng chưa báo. */ `
+  alter table feedback
+    add column trigger      text not null default 'manual',
+    add column step_key     text,
+    add column context      jsonb not null default '{}',
+    add column status       text not null default 'new',
+    add column reply        text,
+    add column resolved_at  timestamptz;
+  create index feedback_status_idx on feedback (status, created_at desc);
+  create table run_incidents (
+    id           bigserial primary key,
+    run_id       bigint not null references runs(id) on delete cascade,
+    kind         text not null,
+    detail       jsonb not null default '{}',
+    created_at   timestamptz not null default now(),
+    resolved_at  timestamptz,
+    unique (run_id, kind)
+  );
+  create index run_incidents_created_idx on run_incidents (created_at desc);
+  `,
+  /* 14: hướng dẫn làm quen ở trang chủ chỉ dành cho người dùng mới: tài khoản đã có lần chạy coi như đã xem. */ `
+  update users set guides_seen = guides_seen || array[
+    'welcome-url', 'welcome-settings', 'welcome-basic', 'welcome-voice',
+    'welcome-advanced', 'welcome-keys', 'welcome-cost', 'welcome-run'
+  ]::text[]
+  where exists (select 1 from runs where runs.user_id = users.id)
+    and not ('welcome-url' = any(guides_seen));
+  `,
 ];

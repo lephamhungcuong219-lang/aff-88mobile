@@ -115,6 +115,10 @@ export const docsVi: DocPage[] = [
                 text: "Dán đầy đủ URL video Douyin công khai vào ô ở trang chủ rồi nhấn Enter.",
                 shot: "Ảnh chụp: dán link ở trang chủ",
               },
+              {
+                title: "Xem hướng dẫn làm quen",
+                text: "Lần đầu vào trang chủ, Acme dẫn bạn qua từng phần: ô dán link, cài đặt xử lý (số video, thời lượng, giọng đọc, nâng cao), chọn key của Acme hay key của bạn, và cách tính phí. Bỏ qua được bất cứ lúc nào; xem lại bằng nút \"Xem lại hướng dẫn\" cạnh nút Cài đặt xử lý.",
+              },
               { title: "Chờ lần chạy", text: "Theo dõi từng bước khi chạy. Bạn chỉ bị trừ phí khi lần chạy hoàn tất — chạy lỗi thì miễn phí." },
               {
                 title: "Tải video về",
@@ -646,11 +650,29 @@ export const docsVi: DocPage[] = [
         blocks: [
           {
             kind: "p",
-            text: "Lần đầu tiên tài khoản của bạn gặp mỗi loại cảnh báo trên, Acme hiện một hướng dẫn (guided popover) chỉ thẳng vào chỗ tô đỏ, giải thích video vi phạm mức nào và vượt bao nhiêu giây. Trong lúc hướng dẫn hiện, cả trang bị khoá: bạn không thể đóng hướng dẫn bằng phím Esc, không thể bấm ra ngoài và không thể làm gì khác cho tới khi bấm \"Tiếp\" hoặc \"Tôi đã hiểu\".",
+            text: "Lần đầu tiên tài khoản của bạn gặp mỗi loại cảnh báo trên, Acme hiện một hướng dẫn (guided popover) chỉ thẳng vào chỗ tô đỏ, giải thích video vi phạm mức nào và vượt bao nhiêu giây. Trong lúc hướng dẫn hiện, cả trang bị khoá: bạn không thể đóng hướng dẫn bằng phím Esc, không thể bấm ra ngoài và không thể làm gì khác cho tới khi bấm nút của từng bước (\"Tiếp\", \"Tôi đã hiểu\", \"Để sau\" hoặc \"Gửi phản hồi\").",
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/overlap-first.png",
+            alt: "Hướng dẫn bắt buộc chỉ vào số giây tô đỏ ở trang Video",
+            caption: "Bước 1 của hướng dẫn: số giây vượt mức được chiếu sáng, phần còn lại của trang bị khoá.",
+            marks: ["Hướng dẫn bắt buộc: không đóng được bằng Esc hay bấm ra ngoài.", "Số giây tô đỏ: đoạn giống video gốc dài hơn mức tối đa bạn đặt.", "Nút của bước: bấm là xác nhận bạn đã đọc và đã hiểu bước đó."],
           },
           {
             kind: "p",
-            text: "Khi bấm \"Tiếp\" hoặc \"Tôi đã hiểu\", bạn xác nhận rằng bạn đã nhận được cảnh báo, đã đọc toàn bộ nội dung, đã hiểu video nào vi phạm, vi phạm mức nào và rủi ro khi đăng tải video đó. Acme ghi nhận xác nhận này vào tài khoản của bạn và không hiện lại hướng dẫn đó lần nào nữa, trên mọi thiết bị.",
+            text: "Bước cuối của hướng dẫn chỉ tới dòng \"Bạn thấy video này bị lỗi?\" để bạn gửi phản hồi về cảnh báo, ví dụ khi bạn thấy mức trùng chưa hợp lý. Bước này có hai nút: \"Gửi phản hồi\" mở form ngay, \"Để sau\" đóng hướng dẫn. Bấm nút nào cũng là xác nhận đã nhận toàn bộ cảnh báo của hướng dẫn. Gửi phản hồi không gỡ màu đỏ, không thay đổi mức tối đa và không chuyển trách nhiệm đăng tải sang Acme.",
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/overlap-feedback-step.png",
+            alt: "Bước cuối của hướng dẫn chỉ tới chỗ gửi phản hồi về cảnh báo",
+            caption: "Bước cuối (mới): chỉ tới chỗ gửi phản hồi về cảnh báo trùng.",
+            marks: ["Dòng \"Bạn thấy video này bị lỗi?\" viền đỏ: luôn ở dưới mỗi video vượt mức.", "\"Để sau\": đóng hướng dẫn, vẫn tính là đã xác nhận cảnh báo.", "\"Gửi phản hồi\": mở form, chọn sẵn \"Mức trùng chưa hợp lý\"."],
+          },
+          {
+            kind: "p",
+            text: "Khi bấm nút của bất kỳ bước nào (\"Tiếp\", \"Tôi đã hiểu\", \"Để sau\" hoặc \"Gửi phản hồi\"), bạn xác nhận rằng bạn đã nhận được cảnh báo, đã đọc toàn bộ nội dung, đã hiểu video nào vi phạm, vi phạm mức nào và rủi ro khi đăng tải video đó. Acme ghi nhận xác nhận này vào tài khoản của bạn và không hiện lại hướng dẫn đó lần nào nữa, trên mọi thiết bị.",
           },
           {
             kind: "p",
@@ -674,8 +696,93 @@ export const docsVi: DocPage[] = [
             text: "Sau khi bạn đã xác nhận hướng dẫn, Acme không hiện hướng dẫn cho loại cảnh báo đó nữa. Từ đó trở đi, video vi phạm chỉ được cảnh báo bằng màu đỏ ở số giây hoặc ở nút video bị trùng. Màu đỏ đó là cảnh báo đầy đủ, có giá trị như hướng dẫn bạn đã xác nhận ở lần đầu.",
           },
           {
+            kind: "figure",
+            src: "/guide-shots/overlap-later.png",
+            alt: "Trang Video ở các lần sau: cảnh báo chỉ còn màu đỏ",
+            caption: "Các lần sau: không còn hướng dẫn, chỉ còn bốn dấu đỏ này.",
+            marks: ["Chấm đỏ trên ảnh thu nhỏ: video này vượt mức trùng.", "Số giây đỏ ở dòng \"Với video gốc\".", "Nút video đỏ ở dòng \"Với các video khác\".", "Ô Số video: đếm số video vượt mức bằng chữ đỏ."],
+          },
+          {
             kind: "p",
             text: "Acme không gửi email, tin nhắn hay thông báo nhắc lại, không chặn bạn tải về và không chặn bạn đăng tải video vi phạm. Việc xem cảnh báo của từng video trước khi tải về và đăng tải là trách nhiệm của bạn, ở mọi lần chạy.",
+          },
+        ],
+      },
+      {
+        id: "feedback",
+        eyebrow: "BÁO LỖI & PHẢN HỒI",
+        title: "Khi lần chạy gặp sự cố: báo lỗi và phản hồi",
+        toc: "Báo lỗi & phản hồi",
+        blocks: [
+          {
+            kind: "p",
+            text: "Ngoài cảnh báo trùng lặp, Acme hiện hướng dẫn một lần trong hai tình huống do phía Acme gây ra: lần chạy dừng vì lỗi hệ thống, và video có trong kế hoạch nhưng không tạo được file thành phẩm. Các hướng dẫn này không phải cảnh báo về nội dung video; chúng chỉ chỉ cho bạn chỗ báo lỗi. Chúng cũng khoá trang tới khi bạn bấm nút của từng bước, và mỗi tài khoản chỉ thấy một lần.",
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/run-failed-guide.png",
+            alt: "Hướng dẫn chỉ vào bước bị lỗi của lần chạy",
+            caption: "Run lỗi do hệ thống, bước 1: chỉ vào bước bị lỗi trên sơ đồ quy trình.",
+            marks: ["Bước bị lỗi (viền đỏ, kèm mã lỗi).", "Hướng dẫn một lần: nhắc rằng bạn có thể báo lỗi cho Acme."],
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/run-failed-cta.png",
+            alt: "Bước 2 chỉ tới nút báo lỗi trong banner",
+            caption: "Bước 2: nút \"Báo lỗi này cho chúng tôi\" luôn nằm trong banner lỗi, cả sau khi hướng dẫn đóng.",
+            marks: ["Nút báo lỗi trong banner (cũng có link trong ô lỗi của bước).", "\"Gửi phản hồi\" mở form ngay; \"Để sau\" chỉ đóng hướng dẫn."],
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/run-failed-form.png",
+            alt: "Form báo lỗi của lần chạy",
+            caption: "Form báo lỗi: bước lỗi và mã lỗi được gửi kèm tự động.",
+            marks: ["Bạn không cần chép lại bước lỗi hay mã lỗi.", "Lựa chọn được chọn sẵn; bạn bỏ chọn được.", "Cho phép Acme liên hệ lại: chỉ khi bạn tick."],
+          },
+          {
+            kind: "p",
+            text: "Lỗi do key, link hay cấu hình của bạn (ví dụ key bị từ chối khi chạy bằng key của bạn) không có hướng dẫn: thông báo lỗi đã ghi cách tự xử lý, nút báo lỗi vẫn có nhưng là nút phụ.",
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/missing-guide.png",
+            alt: "Hướng dẫn chỉ vào video không có file",
+            caption: "Video thiếu file, bước 1: trang tự chuyển tới video thiếu và hướng dẫn giải thích lý do.",
+            marks: ["Hướng dẫn một lần: đây là lỗi phía Acme, đã được ghi nhận.", "Video thiếu có dấu \"?\" trong danh sách."],
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/missing-banner.png",
+            alt: "Banner báo video thiếu file ở trang Video",
+            caption: "Video thiếu file final: banner báo trước ở đầu trang, video thiếu có dấu \"?\".",
+            marks: ["Số video chưa tạo được file; sự cố đã được ghi nhận tự động.", "Nút chuyển tới video thiếu và form phản hồi của nó.", "Video thiếu không xem và không tải được."],
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/success-rating.png",
+            alt: "Thẻ chấm sao sau khi xem video của lần chạy thành công",
+            caption: "Lần chạy thành công, không cảnh báo: thẻ chấm sao chỉ hiện sau khi bạn xem hoặc tải video.",
+            marks: ["Một chạm để chấm sao; 1–3 sao thì Acme hỏi thêm điều gì chưa ổn.", "\"Để sau\": không hỏi lại ở lần chạy này."],
+          },
+          {
+            kind: "table",
+            cols: 2,
+            rows: [
+              ["Gửi kèm phản hồi", "Không gửi kèm"],
+              ["Số lần chạy, số video, bước lỗi, mã lỗi, trạng thái lần chạy, loại key (của Acme / của bạn), nơi bạn mở form", "Nội dung video, lời thoại, key API, mật khẩu hay bất kỳ thông tin thanh toán nào"],
+            ],
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/feedback-reply.png",
+            alt: "Phản hồi đã gửi, có trạng thái xử lý và lời nhắn của Acme",
+            caption: "Sau khi xử lý, Acme có thể để lại lời nhắn ngay dưới phản hồi của bạn.",
+            marks: ["Trạng thái: Acme đã xem / đã xử lý.", "Lời nhắn của Acme gửi riêng cho bạn."],
+          },
+          {
+            kind: "note",
+            title: "Phản hồi không phải khiếu nại hay yêu cầu bồi thường",
+            text: "Gửi phản hồi, chấm sao hay báo lỗi là tự nguyện. Acme đọc mọi phản hồi và có thể trả lời ngay dưới phản hồi, nhưng không cam kết thời hạn trả lời hay một kết quả xử lý cụ thể. Lần chạy lỗi không bị tính phí theo trang Credit & bảng giá; mọi khoản hoàn tiền khác do Acme quyết định. Gửi phản hồi không thay đổi trách nhiệm của bạn đối với video bạn tải về và đăng tải, và không thay thế việc bạn tự kiểm tra từng video trước khi đăng.",
           },
         ],
       },
@@ -718,7 +825,7 @@ export const docsVi: DocPage[] = [
           {
             kind: "steps",
             items: [
-              { title: "Mở trang Video của lần chạy", text: "Xem từng video, không chỉ video đầu tiên. Mỗi video có cảnh báo riêng." },
+              { title: "Mở trang Video của lần chạy", text: "Xem từng video, không chỉ video đầu tiên. Mỗi video có cảnh báo riêng. Video có dấu \"?\" là video không có file: chỉ đăng những video bạn đã xem được." },
               { title: "Kiểm tra mục \"Đoạn trùng dài nhất\"", text: "Không đăng video có số giây màu đỏ ở dòng \"Với video gốc\" hoặc có nút video màu đỏ ở dòng \"Với các video khác\"." },
               { title: "Kiểm tra lời thoại do AI viết", text: "Đối chiếu số liệu, giá và tên sản phẩm với thông tin thật trước khi đăng." },
               { title: "Đọc chính sách của nền tảng", text: "Tự tìm hiểu và tuân thủ quy định về nội dung không nguyên bản, đăng lại và bản quyền của nền tảng bạn đăng lên. Các quy định này có thể thay đổi bất cứ lúc nào mà Acme không được báo trước." },

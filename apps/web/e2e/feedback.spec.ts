@@ -1,3 +1,4 @@
+import { GUIDE_KEYS } from "@media/shared";
 import { expect, test } from "./support.ts";
 
 /**
@@ -5,6 +6,11 @@ import { expect, test } from "./support.ts";
  * phản hồi "Bạn thấy video này bị lỗi?". Run 107: Video 2 thiếu file.
  */
 test.describe("Video không có file và phản hồi", () => {
+  // hướng dẫn video thiếu file đã xác nhận (hướng dẫn: xem feedback-cta.spec.ts)
+  test.beforeEach(({ api }) => {
+    api.seen = [...GUIDE_KEYS];
+  });
+
   test("thiếu file: dấu chấm hỏi ở thumbnail và trình phát, không có cảnh báo chữ, không tải được", async ({ page }) => {
     await page.goto("/runs/107/videos");
     await expect(page.getByRole("img", { name: "Video 2: không có file" })).toBeVisible();
@@ -40,7 +46,7 @@ test.describe("Video không có file và phản hồi", () => {
     await expect(result.getByRole("radio", { name: "2 sao" })).toBeFocused();
     await expect(result).toContainText("Tệ");
 
-    await page.getByRole("checkbox", { name: "Chạy quá lâu" }).click();
+    await page.getByRole("checkbox", { name: "Video khác cũng lỗi" }).click();
     await page.getByLabel(/Kể thêm cho chúng tôi/).fill("  Video 2 không có trong thư mục tải về.  ");
     await page.getByLabel("Acme có thể liên hệ với tôi về phản hồi này").check();
     await page.getByRole("button", { name: "Gửi phản hồi" }).click();
@@ -52,9 +58,10 @@ test.describe("Video không có file và phản hồi", () => {
       runId: 107,
       videoIndex: 2,
       ratings: { experience: 4, process: 3, result: 2 },
-      issues: ["missing_video", "slow"],
+      issues: ["missing_video", "other_videos"],
       message: "Video 2 không có trong thư mục tải về.",
       contactOk: true,
+      trigger: "missing",
     });
 
     // mở lại trang: vẫn là lời cảm ơn (đọc từ server), gửi thêm được
@@ -99,7 +106,8 @@ test.describe("Video không có file và phản hồi", () => {
     await expect(page.locator(".feedback")).toHaveCount(0);
     await page.getByRole("button", { name: /Bạn thấy video này bị lỗi\?/ }).click();
     await expect(page.getByText("Hình, tiếng, lời thoại hay phụ đề có chỗ nào chưa ổn?", { exact: false })).toBeVisible();
-    await expect(page.getByRole("checkbox", { name: "Thiếu video này" })).toHaveAttribute("aria-checked", "false");
+    // video có file: không có lựa chọn "Thiếu video này"
+    await expect(page.getByRole("checkbox", { name: "Thiếu video này" })).toHaveCount(0);
     await page.getByRole("button", { name: "Đóng" }).click();
     await expect(page.locator(".feedback")).toHaveCount(0);
 
@@ -107,6 +115,6 @@ test.describe("Video không có file và phản hồi", () => {
     await page.getByRole("radiogroup", { name: "Kết quả lần chạy #104" }).getByRole("radio", { name: "5 sao" }).click();
     await page.getByRole("button", { name: "Gửi phản hồi" }).click();
     await expect(page.getByRole("status")).toContainText("Cảm ơn bạn đã báo lỗi!");
-    expect(api.feedback[0]).toMatchObject({ runId: 104, videoIndex: 1, ratings: { result: 5 }, issues: [], message: "", contactOk: false });
+    expect(api.feedback[0]).toMatchObject({ runId: 104, videoIndex: 1, ratings: { result: 5 }, issues: [], message: "", contactOk: false, trigger: "manual" });
   });
 });

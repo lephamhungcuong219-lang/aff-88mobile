@@ -18,6 +18,7 @@ const test = base;
 const popover = (page: Page) => page.locator(".guide__pop");
 const SOURCE_TITLE = "Đoạn giống video gốc quá dài";
 const VIDEOS_TITLE = "Trùng quá nhiều với video khác";
+const FEEDBACK_TITLE = "Bạn nghĩ sao về cảnh báo này?";
 
 test.describe("Hướng dẫn bắt buộc khi có cảnh báo đoạn trùng", () => {
   let api: FakeApi;
@@ -30,7 +31,7 @@ test.describe("Hướng dẫn bắt buộc khi có cảnh báo đoạn trùng", 
     const { context, page } = await openBrowser(browser, api);
     await page.goto("/runs/101/videos");
     await expect(popover(page)).toContainText(SOURCE_TITLE);
-    await expect(popover(page)).toContainText("1/2");
+    await expect(popover(page)).toContainText("1/3");
 
     await page.keyboard.press("Escape");
     await page.mouse.click(30, 30);
@@ -48,12 +49,12 @@ test.describe("Hướng dẫn bắt buộc khi có cảnh báo đoạn trùng", 
     await page.goto("/runs/101/videos");
     await expect(popover(page)).toContainText(SOURCE_TITLE);
     await context.close(); // tắt trình duyệt, chưa bấm gì
-    expect(api.seen).toEqual([]);
+    expect(api.pageGuides()).toEqual([]);
 
     ({ context, page } = await openBrowser(browser, api));
     await page.goto("/runs/101/videos");
     await expect(popover(page)).toContainText(SOURCE_TITLE);
-    await expect(popover(page)).toContainText("1/2");
+    await expect(popover(page)).toContainText("1/3");
 
     // mở lại lần nữa bằng cách tải lại trang: vẫn hiện
     await page.reload();
@@ -66,18 +67,22 @@ test.describe("Hướng dẫn bắt buộc khi có cảnh báo đoạn trùng", 
     await page.goto("/runs/101/videos");
     await popover(page).getByRole("button", { name: "Tiếp" }).click();
     await expect(popover(page)).toContainText(VIDEOS_TITLE);
-    await expect.poll(() => api.seen).toEqual(["overlap-source"]);
+    await expect.poll(() => api.pageGuides()).toEqual(["overlap-source"]);
     await page.close(); // đóng tab khi bước 2 đang hiện
     await context.close();
 
     ({ context, page } = await openBrowser(browser, api));
     await page.goto("/runs/101/videos");
     await expect(popover(page)).toContainText(VIDEOS_TITLE);
-    // chỉ còn một bước: không có số đếm, nút là "Tôi đã hiểu"
-    await expect(popover(page).locator(".guide__count")).toHaveCount(0);
-    await popover(page).getByRole("button", { name: "Tôi đã hiểu" }).click();
+    // còn hai bước chưa xác nhận: bước trùng video khác, rồi bước chỉ tới chỗ gửi phản hồi
+    await expect(popover(page)).toContainText("1/2");
+    await popover(page).getByRole("button", { name: "Tiếp" }).click();
+    await expect(popover(page)).toContainText(FEEDBACK_TITLE);
+    await popover(page).getByRole("button", { name: "Để sau" }).click();
     await expect(popover(page)).toHaveCount(0);
-    await expect.poll(() => api.seen).toEqual(["overlap-source", "overlap-videos"]);
+    await expect.poll(() => api.pageGuides()).toEqual(["overlap-source", "overlap-videos", "overlap-feedback"]);
+    // "Để sau": form không mở, chỉ còn dòng báo lỗi
+    await expect(page.locator("form.feedback")).toHaveCount(0);
     await context.close();
   });
 
@@ -99,9 +104,10 @@ test.describe("Hướng dẫn bắt buộc khi có cảnh báo đoạn trùng", 
     ({ context, page } = await openBrowser(browser, api));
     await page.goto("/runs/103/videos");
     await expect(popover(page)).toContainText(SOURCE_TITLE);
-    await popover(page).getByRole("button", { name: "Tôi đã hiểu" }).click();
+    await popover(page).getByRole("button", { name: "Tiếp" }).click();
+    await popover(page).getByRole("button", { name: "Để sau" }).click();
     await expect(popover(page)).toHaveCount(0);
-    await expect.poll(() => api.seen).toEqual(["overlap-source"]);
+    await expect.poll(() => api.pageGuides()).toEqual(["overlap-source", "overlap-feedback"]);
     await context.close();
 
     // lần sau, ở run khác có cùng loại cảnh báo: không còn hướng dẫn, chỉ còn số giây màu đỏ
@@ -119,9 +125,10 @@ test.describe("Hướng dẫn bắt buộc khi có cảnh báo đoạn trùng", 
     api.failGuides = true;
     let { context, page } = await openBrowser(browser, api);
     await page.goto("/runs/103/videos");
-    await popover(page).getByRole("button", { name: "Tôi đã hiểu" }).click();
+    await popover(page).getByRole("button", { name: "Tiếp" }).click();
+    await popover(page).getByRole("button", { name: "Để sau" }).click();
     await expect(popover(page)).toHaveCount(0);
-    await expect.poll(() => api.posts).toEqual(["overlap-source"]);
+    await expect.poll(() => api.posts).toEqual(["overlap-source", "overlap-feedback"]);
     await context.close();
 
     ({ context, page } = await openBrowser(browser, api));

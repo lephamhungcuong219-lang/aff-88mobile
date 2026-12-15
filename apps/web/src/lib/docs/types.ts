@@ -27,7 +27,12 @@ export type DocBlock =
   | { kind: "table"; cols: 2 | 3; rows: string[][] }
   | { kind: "links"; items: DocLink[] }
   | { kind: "chips"; items: string[] }
-  | { kind: "qa"; items: { q: string; a: string }[] };
+  | { kind: "qa"; items: { q: string; a: string }[] }
+  /**
+   * Ảnh chụp màn hình có đánh dấu (khung đỏ + số). `marks[i]` giải thích dấu số i + 1 trên ảnh.
+   * Ảnh nằm ở public/guide-shots (tạo lại bằng `node e2e/shots.ts`).
+   */
+  | { kind: "figure"; src: string; alt: string; caption: string; marks?: string[] };
 
 export interface DocSection {
   id: string;

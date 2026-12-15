@@ -6,6 +6,7 @@ import {
   type FinalVideoDto,
   type FinalVideosDto,
   type GuideKey,
+  WELCOME_GUIDES,
   type MeDto,
   type ProfileDto,
   type RunDetailDto,
@@ -42,7 +43,17 @@ export interface FakeOptions {
   termsAccepted?: boolean;
   /** Credit đã nạp (mặc định 100,000đ). */
   paid?: number;
+  /** Có sẵn vài phản hồi mẫu cho trang admin (server demo). */
+  seedFeedback?: boolean;
+  /**
+   * Tài khoản mới chưa xem hướng dẫn làm quen ở trang chủ. Mặc định không: coi như đã xem, để các spec khác vào trang
+   * chủ không bị hướng dẫn chặn (welcome-tour.spec.ts bật lên).
+   */
+  welcome?: boolean;
 }
+
+type FakeFeedback = FeedbackDto & { userId: number; context: Record<string, unknown> };
+type FakeIncident = { id: number; runId: number; kind: string; detail: Record<string, unknown>; createdAt: string; resolvedAt: string | null };
 
 export class FakeApi {
   signedIn: boolean;
@@ -51,7 +62,7 @@ export class FakeApi {
   preferredKeys: "acme" | "own" = "acme";
   paid: number;
   /** = users.guides_seen */
-  seen: GuideKey[] = [];
+  seen: GuideKey[];
   /** Các lần gọi POST /api/me/guides/:key, theo thứ tự. */
   posts: string[] = [];
   /** Server lỗi khi lưu xác nhận hướng dẫn. */
@@ -62,7 +73,9 @@ export class FakeApi {
   packs: WalletDto["storage"]["packs"] = [];
   runs = new Map<number, FakeRun>();
   /** = bảng feedback */
-  feedback: FeedbackDto[] = [];
+  feedback: FakeFeedback[] = [];
+  /** = bảng run_incidents */
+  incidents: FakeIncident[] = [];
   /** Server lỗi khi gửi phản hồi. */
   failFeedback = false;
   /** Mọi request đã nhận: "METHOD /path". */
@@ -70,8 +83,14 @@ export class FakeApi {
   private nextRunId = 200;
   private nextTx = 1;
 
+  /** Hướng dẫn đã xác nhận, trừ hướng dẫn làm quen ở trang chủ (spec của các trang khác so sánh danh sách này). */
+  pageGuides(): GuideKey[] {
+    return this.seen.filter((k) => !(WELCOME_GUIDES as readonly string[]).includes(k));
+  }
+
   constructor(opts: FakeOptions = {}) {
     this.signedIn = opts.signedIn ?? true;
+    this.seen = opts.welcome ? [] : [...WELCOME_GUIDES];
     this.termsAccepted = opts.termsAccepted ?? true;
     this.paid = opts.paid ?? 100_000;
     if (this.paid > 0) this.addTx("topup", this.paid, { method: "vietqr" }, null);
@@ -86,6 +105,49 @@ export class FakeApi {
     this.runs.set(106, fakeRun(106, "running", []));
     // Run 107: Video 2 có trong báo cáo nhưng không có file (final_report.py ghi cảnh báo thiếu file).
     this.runs.set(107, fakeRun(107, "success", [video(1, 2, [[2, 0]]), { ...video(2, 1, [[1, 0]]), ...MISSING }]));
+    // Run 108: lỗi do người dùng (key Gemini của họ bị từ chối): không có hướng dẫn mời báo lỗi.
+    const own = fakeRun(108, "failed", []);
+    own.detail.billing!.keyMode = "own";
+    for (const s of own.detail.steps) if (s.status === "failed") Object.assign(s, { errorCode: "E_AUTH", errorParams: { secret: "geminiApiKey" } });
+    own.detail.errorCode = "E_AUTH";
+    this.runs.set(108, own);
+    if (opts.seedFeedback) this.seed();
+  }
+
+  /** Phản hồi mẫu cho trang admin (run 301–304 chỉ có ở đây, người dùng không mở). */
+  private seed() {
+    const at = (h: number) => new Date(Date.parse(NOW) - h * 3_600_000).toISOString();
+    const base = { contactOk: false, status: "new" as const, reply: null, resolvedAt: null, stepKey: null, userId: 1 };
+    this.feedback.push(
+      { ...base, id: 1, runId: 301, videoIndex: null, trigger: "run_failed", stepKey: "compose_videos", ratings: { experience: 2 }, issues: ["should_have_worked"], message: "Link này hôm qua vẫn chạy được, hôm nay lỗi ở bước ghép video.", contactOk: true, createdAt: at(2), context: { runStatus: "failed", failedStep: "compose_videos", errorCode: "E_FFMPEG", errorKind: "system", keyMode: "acme" } },
+      { ...base, id: 2, runId: 302, videoIndex: 2, trigger: "missing", ratings: {}, issues: ["missing_video"], message: "Video 2 không có trong thư mục tải về.", createdAt: at(5), context: { runStatus: "success", keyMode: "acme" } },
+      { ...base, id: 3, runId: 303, videoIndex: 1, trigger: "overlap", ratings: { result: 3 }, issues: ["overlap_disagree"], message: "Đoạn 3,2 giây là cảnh mở đầu sản phẩm, mình thấy vẫn ổn.", status: "seen", createdAt: at(26), context: { runStatus: "success", keyMode: "acme" } },
+      { ...base, id: 4, runId: 304, videoIndex: null, trigger: "success_prompt", ratings: { result: 2 }, issues: ["voiceover"], message: "Giọng đọc hơi nhanh.", createdAt: at(30), context: { runStatus: "success", keyMode: "own" } },
+      { ...base, id: 5, runId: 304, videoIndex: null, trigger: "success_prompt", ratings: { result: 5 }, issues: [], message: "", status: "resolved", resolvedAt: at(20), createdAt: at(50), context: { runStatus: "success", keyMode: "acme" } },
+    );
+    this.incidents.push({ id: 1, runId: 302, kind: "missing_file", detail: { videos: [2], total: 3 }, createdAt: at(6), resolvedAt: null });
+  }
+
+  /** = FeedbackService.adminStats */
+  feedbackStats() {
+    const rated = this.feedback.filter((f) => f.ratings.result);
+    const byTrigger: Record<string, number> = {};
+    for (const f of this.feedback) byTrigger[f.trigger] = (byTrigger[f.trigger] ?? 0) + 1;
+    return {
+      new: this.feedback.filter((f) => f.status === "new").length,
+      last30: this.feedback.length,
+      avgResult: rated.length ? Math.round((rated.reduce((a, f) => a + f.ratings.result!, 0) / rated.length) * 10) / 10 : null,
+      contactOpen: this.feedback.filter((f) => f.contactOk && f.status !== "resolved").length,
+      openIncidents: this.incidents.filter((i) => !i.resolvedAt).length,
+      failed7d: [...this.runs.values()].filter((r) => r.detail.status === "failed").length,
+      byTrigger,
+    };
+  }
+
+  /** Phản hồi trả cho người dùng: không có userId / context (giống FeedbackService.dto). */
+  private publicFeedback(f: FakeFeedback): FeedbackDto {
+    const { userId: _u, context: _c, ...dto } = f;
+    return dto;
   }
 
   // ----- dữ liệu -----
@@ -172,6 +234,51 @@ export class FakeApi {
       return json({ ok: true });
     }
     if (pathname === "/api/me" && method === "GET") return json(authed() ? this.me() : { user: null, wallet: null });
+
+    // admin (trang /acmeemca/kratos): luôn coi như đã đăng nhập admin
+    if (pathname.startsWith("/api/acmeemca/kratos/")) {
+      const sub = pathname.slice("/api/acmeemca/kratos".length);
+      const q = new URLSearchParams(search);
+      if (sub === "/session" || sub === "/login" || sub === "/logout") return json({ ok: true });
+      if (sub === "/overview") {
+        return json({
+          counts: { users: 1, runs: this.runs.size, active_runs: 1, feedback_new: this.feedbackStats().new, open_incidents: this.feedbackStats().openIncidents },
+          acme: { costThisMonth: 120_000, busy: false, acmeMonthlyCap: 2_000_000, acmeKeysPaused: false },
+        });
+      }
+      if (sub === "/feedback/stats") return json(this.feedbackStats());
+      if (sub === "/feedback") {
+        const items = this.feedback
+          .filter((f) => (!q.get("status") || f.status === q.get("status")) && (!q.get("trigger") || f.trigger === q.get("trigger")))
+          .toSorted((a, c) => c.createdAt.localeCompare(a.createdAt))
+          .map((f) => {
+            const run = f.runId ? this.runs.get(f.runId)?.detail : undefined;
+            return {
+              ...f,
+              user: { id: f.userId, name: this.name, phone: PHONE, email: null },
+              run: { title: run?.title ?? `Lần chạy thử #${f.runId}`, status: String(f.context.runStatus ?? run?.status ?? "success") },
+            };
+          });
+        return json({ items, total: items.length });
+      }
+      if ((m = sub.match(/^\/feedback\/(\d+)$/)) && method === "PATCH") {
+        const f = this.feedback.find((x) => x.id === Number(m![1]));
+        if (!f) return fail(404, "Không tìm thấy phản hồi");
+        if (typeof b.status === "string") {
+          f.status = b.status as FakeFeedback["status"];
+          f.resolvedAt = f.status === "resolved" ? (f.resolvedAt ?? new Date().toISOString()) : null;
+        }
+        if (b.reply !== undefined) f.reply = typeof b.reply === "string" && b.reply.trim() ? b.reply.trim() : null;
+        return json(this.publicFeedback(f));
+      }
+      if (sub === "/incidents") return json(this.incidents.filter((i) => q.get("open") !== "1" || !i.resolvedAt).map((i) => ({ ...i, userId: 1, feedbackCount: this.feedback.filter((f) => f.runId === i.runId).length })));
+      if ((m = sub.match(/^\/incidents\/(\d+)\/resolve$/))) {
+        const i = this.incidents.find((x) => x.id === Number(m![1]));
+        if (i) i.resolvedAt = b.resolved === false ? null : new Date().toISOString();
+        return json({ ok: true });
+      }
+      return json({ items: [], total: 0 });
+    }
     if (!authed() && pathname.startsWith("/api/")) return fail(401, "Bạn cần đăng nhập", { code: "E_SIGNED_OUT" });
     if (pathname === "/api/me" && method === "PATCH") {
       if (typeof b.name === "string") this.name = b.name;
@@ -277,26 +384,39 @@ export class FakeApi {
         case "events":
           return { status: 200, contentType: "text/event-stream", body: `data: ${JSON.stringify({ type: "snapshot", run: d })}\n\n` };
         case "videos":
+          // giống RunsService.videos: video thiếu file → tự ghi sự cố (mỗi run một lần)
+          if (found.videos.videos.some((v) => v.missing) && !this.incidents.some((i) => i.runId === id)) {
+            const missing = found.videos.videos.filter((v) => v.missing).map((v) => v.index);
+            this.incidents.push({ id: this.incidents.length + 1, runId: id, kind: "missing_file", detail: { videos: missing, total: found.videos.videos.length }, createdAt: new Date().toISOString(), resolvedAt: null });
+          }
           return json(found.videos);
         case "feedback": {
-          if (method === "GET") return json(this.feedback.filter((f) => f.runId === id).toReversed());
+          if (method === "GET") return json(this.feedback.filter((f) => f.runId === id).toReversed().map((f) => this.publicFeedback(f)));
           if (this.failFeedback) return fail(500, "lỗi giả lập");
           const ratings = (b.ratings ?? {}) as FeedbackDto["ratings"];
           const issues = (Array.isArray(b.issues) ? b.issues : []) as FeedbackDto["issues"];
           const message = typeof b.message === "string" ? b.message.trim() : "";
           if (!Object.keys(ratings).length && !issues.length && !message) return fail(400, "Chọn ít nhất một mức đánh giá, một vấn đề, hoặc viết vài dòng");
-          const fb: FeedbackDto = {
+          const failedStep = d.steps.find((s) => s.status === "failed");
+          const fb: FakeFeedback = {
             id: this.feedback.length + 1,
             runId: id,
+            userId: 1,
             videoIndex: typeof b.videoIndex === "number" ? b.videoIndex : null,
             ratings,
             issues,
             message,
             contactOk: b.contactOk === true,
+            trigger: (typeof b.trigger === "string" ? b.trigger : "manual") as FakeFeedback["trigger"],
+            stepKey: (typeof b.stepKey === "string" ? b.stepKey : null) as FakeFeedback["stepKey"],
+            status: "new",
+            reply: null,
+            resolvedAt: null,
+            context: { runStatus: d.status, failedStep: failedStep?.key ?? null, errorCode: failedStep?.errorCode ?? null, keyMode: d.billing?.keyMode ?? null },
             createdAt: new Date().toISOString(),
           };
           this.feedback.push(fb);
-          return json(fb);
+          return json(this.publicFeedback(fb));
         }
         case "cancel":
           setStatus(d, "cancelled");

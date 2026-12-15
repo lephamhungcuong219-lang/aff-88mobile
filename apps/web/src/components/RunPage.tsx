@@ -3,16 +3,18 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { isGeminiStep, lighterParams, PARAMS, runsLeft, STEPS, type ParamValues, type RunDetailDto, type RunStepDto, type StepKey } from "@media/shared";
+import { errorKind, isGeminiStep, lighterParams, PARAMS, runsLeft, STEPS, type GuideKey, type ParamValues, type RunDetailDto, type RunStepDto, type StepKey } from "@media/shared";
 import { api, ApiError } from "@/client/api";
 import { useNow, type LogLine } from "@/client/hooks";
 import { rememberRun } from "@/client/run-cache";
 import { useRunData } from "@/client/run-data";
 import { useLocale, useT } from "@/i18n/client";
-import { priceFor, refreshAccount, storagePackActive, useAccount, useRequireSignIn, type AccountState } from "@/lib/account";
+import { markGuideSeen, priceFor, refreshAccount, storagePackActive, useAccount, useRequireSignIn, type AccountState } from "@/lib/account";
 import { apiErrorText, describeError } from "@/lib/errors";
 import { duration, time } from "@/lib/format";
 import { money } from "@/lib/pricing";
+import { FeedbackForm } from "./Feedback";
+import { GuideTour, type GuideStep } from "./GuideTour";
 import { ConnectorIcon, StatusDone, StatusFailed, StatusRunning, StepIcon, StopIcon } from "./icons";
 import { RunTabs } from "./RunTabs";
 import { RunHeading, RunSkeleton } from "./RunShell";
@@ -42,6 +44,12 @@ export function RunPage({ id }: { id: number }) {
   const [editing, setEditing] = useState(false);
   // hộp thoại "đã hết lượt chạy lại": tự mở khi run bị khoá, đóng được (vẫn còn nút trên trang)
   const [showBlocked, setShowBlocked] = useState(true);
+  // form báo lỗi của run lỗi (mở từ banner, ô lỗi của bước, hoặc bước cuối hướng dẫn)
+  const [reporting, setReporting] = useState(false);
+  const reportRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (reporting) reportRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [reporting]);
 
   const active = run?.status === "running" || run?.status === "queued";
   const now = useNow(!!active);
@@ -123,6 +131,28 @@ export function RunPage({ id }: { id: number }) {
   const videos = run.videoCount ?? run.result?.videos.length ?? 0;
   const failedStep = run.steps.find((s) => s.status === "failed");
   const failedError = failedStep ? describeError(t, failedStep.errorCode ?? run.errorCode, failedStep.errorCode ? failedStep.errorParams : run.errorParams) : null;
+  // Lỗi hệ thống (không phải key / link / cấu hình của người dùng): mời báo lỗi rõ hơn, kèm hướng dẫn lần đầu
+  const failedKind = failedStep ? errorKind(failedStep.errorCode ?? run.errorCode, run.billing?.keyMode) : null;
+  const report = () => {
+    setPicked(failedStep?.key ?? null);
+    setReporting(true);
+  };
+  // Hướng dẫn lần đầu gặp run lỗi do hệ thống: chỉ vào bước lỗi, rồi tới nút báo lỗi. Không chồng lên hộp thoại khác.
+  const guidesSeen = account?.user ? (account.user.guidesSeen ?? []) : undefined;
+  const guides: GuideStep[] = [];
+  if (run.status === "failed" && failedStep && failedKind === "system" && guidesSeen && !reporting && !editing && !(blockedStep && showBlocked)) {
+    const want = (k: GuideKey) => !guidesSeen.includes(k);
+    if (want("run-failed")) guides.push({ key: "run-failed", anchor: "run-failed", title: t.feedback.guide.failedTitle, body: t.feedback.guide.failedBody });
+    if (want("run-failed-feedback")) {
+      guides.push({
+        key: "run-failed-feedback",
+        anchor: "run-failed-feedback",
+        title: t.feedback.guide.failedCtaTitle,
+        body: t.feedback.guide.failedCtaBody,
+        action: { label: t.feedback.guide.send, laterLabel: t.feedback.guide.later, run: report },
+      });
+    }
+  }
 
   const act = async (fn: () => Promise<RunDetailDto | void>) => {
     setBusy(true);
@@ -247,6 +277,27 @@ export function RunPage({ id }: { id: number }) {
                 <b>{t.run.blockedTitle(t.steps[blockedStep].label, run.retry.limit)}.</b> {t.run.blockedBody(run.retry.limit)}
               </span>
             )}
+            {!reporting && (
+              <span className={`banner__report${failedKind === "system" ? " is-system" : ""}`}>
+                <button type="button" className={`btn btn--sm${failedKind === "system" ? " btn--primary" : ""}`} data-guide="run-failed-feedback" onClick={report}>
+                  {t.feedback.reportFailed}
+                </button>
+                {failedKind === "system" && <span>{t.feedback.reportFailedHint}</span>}
+              </span>
+            )}
+          </div>
+        )}
+        {run.status === "failed" && failedStep && reporting && (
+          <div ref={reportRef}>
+            <FeedbackForm
+              runId={run.id}
+              videoIndex={null}
+              trigger="run_failed"
+              stepKey={failedStep.key}
+              stepLabel={t.steps[failedStep.key].label}
+              presetIssues={failedKind === "system" ? ["should_have_worked"] : []}
+              onClose={() => setReporting(false)}
+            />
           </div>
         )}
         {(run.status === "cancelled" || run.status === "interrupted") && (
@@ -273,6 +324,7 @@ export function RunPage({ id }: { id: number }) {
           canStart={canStartAt(step.key)}
           left={limited && isGeminiStep(step.key) ? runsLeft(run.retry, step.key) : null}
           onStart={() => act(() => api.resume(run.id, { fromStep: step.key }))}
+          onReport={run.status === "failed" && !reporting ? report : undefined}
         />
       </div>
 
@@ -287,6 +339,7 @@ export function RunPage({ id }: { id: number }) {
           onClose={() => setShowBlocked(false)}
         />
       )}
+      {guides.length > 0 && <GuideTour steps={guides} onDone={(key) => void markGuideSeen(key).catch(() => undefined)} />}
       {editing && <EditResume run={run} account={account} onClose={() => setEditing(false)} onDone={(next) => router.push(`/runs/${next.id}`)} />}
     </div>
   );
@@ -404,6 +457,7 @@ function Workflow({ run, selected, onSelect, now }: { run: RunDetailDto; selecte
                 <button
                   type="button"
                   className={`node ${state}${s.key === selected ? " is-selected" : ""}`}
+                  data-guide={state === "is-failed" ? "run-failed" : undefined}
                   onClick={() => onSelect(s.key)}
                   aria-pressed={s.key === selected}
                   aria-label={`${s.order + 1}. ${t.steps[s.key].label} — ${t.status.step[s.status]}${left !== null ? ` · ${t.run.runsLeftBadge(left)}` : ""}`}
@@ -468,6 +522,8 @@ function StepDetail(props: {
   /** Bước Gemini: còn mấy lần chạy lại trong chuỗi (null = không giới hạn). */
   left: number | null;
   onStart: () => void;
+  /** Run lỗi: mở form báo lỗi. */
+  onReport?: () => void;
 }) {
   const { run, step, live, now } = props;
   const t = useT();
@@ -524,6 +580,11 @@ function StepDetail(props: {
             </p>
             {/* hết lượt chạy lại: gợi ý "chạy tiếp" không còn đúng (banner khoá đã chỉ cách khác) */}
             {stepError.help && props.left !== 0 && <p className="error-box__help">{stepError.help}</p>}
+            {props.onReport && (
+              <button type="button" className="error-box__report" onClick={props.onReport}>
+                {t.feedback.reportFailed} →
+              </button>
+            )}
           </div>
         )}
         {(step.attempts ?? 1) > 1 && <p className="detail__note">{t.run.autoRetried((step.attempts ?? 1) - 1)}</p>}

@@ -29,6 +29,7 @@ import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { AcmeKeysService } from "../profiles/acme-keys.service.js";
 import { ProfilesService } from "../profiles/profiles.service.js";
 import { RetentionService } from "../retention/retention.service.js";
+import { FeedbackService } from "../runs/feedback.service.js";
 import { RunsRepository } from "../runs/runs.repository.js";
 import { RunsService } from "../runs/runs.service.js";
 import { ADMIN_COOKIE, ADMIN_SESSION_HOURS, AdminGuard, AdminSessions, safeEqual } from "./admin.guard.js";
@@ -105,6 +106,7 @@ export class AdminController {
     private readonly runs: RunsService,
     private readonly runsRepo: RunsRepository,
     private readonly retention: RetentionService,
+    private readonly feedback: FeedbackService,
   ) {}
 
   private log(req: Request, action: string, target: string | null, detail: Record<string, unknown> = {}) {
@@ -356,6 +358,42 @@ export class AdminController {
     const result = await this.runs.remove(id, null);
     await this.log(req, "run.delete", `run:${id}`, { ...result });
     return result;
+  }
+
+  // ----- Phản hồi của người dùng, sự cố tự phát hiện -----
+
+  @Get("feedback")
+  feedbackList(@Query() q: { status?: string; trigger?: string; limit?: string; offset?: string }) {
+    return this.feedback.adminList({ status: q.status || undefined, trigger: q.trigger || undefined, ...page(q) });
+  }
+
+  @Get("feedback/stats")
+  feedbackStats() {
+    return this.feedback.adminStats();
+  }
+
+  /** Body: { status?: "new" | "seen" | "resolved", reply?: string | null } (reply: lời nhắn người dùng thấy). */
+  @Patch("feedback/:id")
+  async updateFeedback(@Param("id", ParseIntPipe) id: number, @Body() raw: unknown, @Req() req: Request) {
+    const out = await this.feedback.adminUpdate(id, raw);
+    const body = obj(raw);
+    await this.log(req, "feedback.update", `feedback:${id}`, { status: body.status ?? null, reply: typeof body.reply === "string" ? body.reply.slice(0, 200) : null });
+    return out;
+  }
+
+  @Get("incidents")
+  incidents(@Query() q: { open?: string; limit?: string; offset?: string }) {
+    return this.feedback.incidents({ open: q.open === "1", ...page(q) });
+  }
+
+  /** Body: { resolved: boolean }. */
+  @Post("incidents/:id/resolve")
+  @HttpCode(200)
+  async resolveIncident(@Param("id", ParseIntPipe) id: number, @Body() raw: unknown, @Req() req: Request) {
+    const resolved = obj(raw).resolved !== false;
+    await this.feedback.resolveIncident(id, resolved);
+    await this.log(req, resolved ? "incident.resolve" : "incident.reopen", `incident:${id}`);
+    return { ok: true };
   }
 
   // ----- Nạp tiền / giao dịch -----

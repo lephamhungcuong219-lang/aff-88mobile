@@ -1,3 +1,4 @@
+import { GUIDE_KEYS } from "@media/shared";
 import { expect, test } from "./support.ts";
 
 const URL_OK = "https://www.douyin.com/video/7351234567890123456";
@@ -80,6 +81,7 @@ test.describe("Trang Run", () => {
   });
 
   test("lần chạy lỗi: chạy tiếp từ bước bị lỗi", async ({ page, api }) => {
+    api.seen = [...GUIDE_KEYS]; // hướng dẫn run lỗi: xem run-failed.spec.ts
     await page.goto("/runs/105");
     const resume = page.getByRole("button", { name: /Chạy tiếp từ bước 6/ });
     await expect(resume).toBeVisible();

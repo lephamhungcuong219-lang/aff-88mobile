@@ -238,7 +238,8 @@ export function ProcessSettingsPanel(props: PanelProps) {
   // Esc đóng panel; Ctrl/⌘+Enter chạy
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !document.querySelector(".scrim")) onClose();
+      // hộp thoại hoặc hướng dẫn đang mở: Esc thuộc về chúng, không đóng panel
+      if (e.key === "Escape" && !document.querySelector(".scrim, .guide")) onClose();
       if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         document.getElementById("panel-execute")?.click();
@@ -371,7 +372,7 @@ export function ProcessSettingsPanel(props: PanelProps) {
 
         <div className="panel__body">
           {/* 01 — Basic */}
-          <section className="sec">
+          <section className="sec" data-guide="welcome-basic">
             <SectionHead n="01" title={p.basic.title} description={p.basic.description} />
             <div className="grid2">
               {numberField("REORDER_TARGET_VIDEOS", p.maxVideos, { help: p.maxVideosHelp })}
@@ -418,7 +419,7 @@ export function ProcessSettingsPanel(props: PanelProps) {
           </section>
 
           {/* 02 — Voiceover */}
-          <section className="sec">
+          <section className="sec" data-guide="welcome-voice">
             <SectionHead n="02" title={p.voice.title} description={p.voice.description} />
             <VoicePicker value={String(form.GEMINI_TTS_VOICES ?? "")} onChange={(v) => set("GEMINI_TTS_VOICES", v)} invalid={invalid.has("GEMINI_TTS_VOICES")} />
             {errorOf("GEMINI_TTS_VOICES") && (
@@ -436,7 +437,7 @@ export function ProcessSettingsPanel(props: PanelProps) {
 
           {/* 03 — Advanced */}
           <section className="sec">
-            <button type="button" className="adv-head" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((o) => !o)} aria-label={advancedOpen ? p.collapse : p.expand}>
+            <button type="button" className="adv-head" data-guide="welcome-advanced" aria-expanded={advancedOpen} onClick={() => setAdvancedOpen((o) => !o)} aria-label={advancedOpen ? p.collapse : p.expand}>
               <span className="adv-head__title">
                 <span className="sec__badge">03</span>
                 <span className="sec__title">{p.advanced}</span>
@@ -538,6 +539,7 @@ export function ProcessSettingsPanel(props: PanelProps) {
             )}
             <button
               id="panel-execute"
+              data-guide="welcome-run"
               type="button"
               className="btn btn--primary"
               disabled={blocked || issues.length > 0}
@@ -644,7 +646,7 @@ function RunCost({ cost, account, setKeys }: { cost: CostState; account: Account
         <span className="runcost__title">{c.runWith}</span>
         <span>{c.balance(money(balance(account)))}</span>
       </div>
-      <div className="keychoice" role="radiogroup" aria-label={c.runWith}>
+      <div className="keychoice" data-guide="welcome-keys" role="radiogroup" aria-label={c.runWith}>
         <button type="button" role="radio" aria-checked={cost.keys === "acme"} disabled={busy} className={`keyopt${cost.keys === "acme" ? " is-selected" : ""}`} onClick={() => setKeys("acme")}>
           <span className="keyopt__title">{c.acme}</span>
           <span className="keyopt__note">{c.acmeNote(money(PRICE_ACME_KEYS))}</span>
@@ -683,7 +685,7 @@ function RunCost({ cost, account, setKeys }: { cost: CostState; account: Account
           <span>{cost.keys === "acme" ? c.notEnoughBody(money(need), money(PRICE_OWN_KEYS)) : c.notEnoughOwnBody(money(need))}</span>
         </div>
       )}
-      <div className="runcost__estimate">
+      <div className="runcost__estimate" data-guide="welcome-cost">
         <div className="stack" style={{ gap: 2 }}>
           <span>{c.estimated}</span>
           <span>

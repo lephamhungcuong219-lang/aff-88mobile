@@ -186,6 +186,34 @@ const vi: Dict = {
     missingKeysBody: "Chạy bằng key của bạn cần cả Apify token và Gemini API key.",
     openProfile: "Mở hồ sơ",
   },
+  welcome: {
+    skip: "Bỏ qua hướng dẫn",
+    replay: "Xem lại hướng dẫn",
+    urlTitle: "Bắt đầu từ một link Douyin",
+    urlBody:
+      "Dán đầy đủ link của một video Douyin công khai vào đây rồi nhấn Enter. Acme tải video về, tách cảnh, viết lời thoại tiếng Việt và ghép thành nhiều video ngắn.",
+    settingsTitle: "Cài đặt xử lý",
+    settingsBody:
+      "Trước khi chạy, bạn có thể chỉnh số video, thời lượng, giọng đọc và các giới hạn. Không chỉnh gì thì Acme dùng mặc định. Hãy xem qua các phần chính trong panel này.",
+    basicTitle: "01 · Số video và thời lượng",
+    basicBody:
+      "Chọn số video tối thiểu, tối đa và độ dài mỗi video. Mỗi video thành phẩm tính phí riêng, nên số video quyết định chi phí. Chưa biết chọn bao nhiêu? Nhập thời lượng video gốc ở ô ước tính rồi bấm \"Dùng N\".",
+    voiceTitle: "02 · Giọng đọc",
+    voiceBody:
+      "Chọn một hoặc nhiều giọng (mỗi video lấy một giọng trong số đã chọn), giọng vùng miền và tốc độ đọc. Lời thoại do AI viết từ nội dung video gốc: kiểm tra số liệu và tên sản phẩm trước khi đăng.",
+    advancedTitle: "03 · Nâng cao",
+    advancedBody:
+      "Giới hạn dùng lại cảnh, đoạn giống video gốc, nhạc nền, phụ đề và tự chạy lại Gemini. Các mức \"tối đa\" ở đây cũng là ngưỡng Acme dùng để tô đỏ cảnh báo trùng. Dấu chấm cạnh tiêu đề nghĩa là bạn đã đổi so với mặc định; \"Khôi phục mặc định\" ở cuối panel.",
+    keysTitle: "Chạy bằng key nào?",
+    keysBody: (acme: string, own: string, free: number) =>
+      `Key của Acme: ${acme} mỗi video, không cần thiết lập gì. Key của bạn: ${own} mỗi video, cộng chi phí AI bạn tự trả cho Apify và Google Gemini; cần lưu cả hai key trong Hồ sơ trước. Tuần đầu, ${free} video đầu tiên chạy bằng key của Acme được miễn phí.`,
+    costTitle: "Phí được tính thế nào",
+    costBody: (weekly: string) =>
+      `Đây là phí ước tính. Khi bắt đầu chạy, Acme giữ tạm credit cho số video tối đa; chạy xong chỉ trừ theo số video thành phẩm và trả phần còn lại về ví. Lần chạy lỗi hoặc bị huỷ không mất phí. Mỗi tuần bạn có ${weekly} credit miễn phí; thiếu credit thì nạp thêm hoặc chuyển sang key của bạn.`,
+    runTitle: "Chạy thôi",
+    runBody:
+      "Dán link xong, bấm Chạy (hoặc Ctrl/⌘ + Enter). Lần chạy đầu tiên Acme hỏi bạn đồng ý điều khoản. Sau đó bạn theo dõi từng bước, rồi xem và tải video ở tab Video. Muốn xem lại hướng dẫn này, bấm \"Xem lại hướng dẫn\" ở trang chủ.",
+  },
   firstRun: {
     title: "Trước lần chạy đầu tiên",
     body: "Acme là công cụ hỗ trợ chỉnh sửa video. Bạn hoàn toàn chịu trách nhiệm về quyền và bản quyền của nội dung bạn thêm, chỉnh sửa và đăng tải, kể cả các video Douyin bạn dán vào đây. Acme không chịu trách nhiệm pháp lý về bất kỳ vấn đề bản quyền nào phát sinh từ nội dung đó.",
@@ -725,6 +753,8 @@ const vi: Dict = {
     issues: {
       missing_video: "Thiếu video này",
       other_videos: "Video khác cũng lỗi",
+      should_have_worked: "Bước này lẽ ra phải chạy được",
+      overlap_disagree: "Mức trùng chưa hợp lý",
       slow: "Chạy quá lâu",
       voiceover: "Lời thoại, phụ đề sai",
       quality: "Hình hoặc tiếng kém",
@@ -745,6 +775,44 @@ const vi: Dict = {
     thanksBody: (n: number) => `Chúng tôi đã nhận phản hồi về Video ${n} và sẽ xem lại lần chạy này.`,
     sentAt: (when: string) => `Đã gửi ${when}`,
     sendMore: "Gửi thêm phản hồi",
+    thanksRun: "Chúng tôi đã nhận phản hồi về lần chạy này và sẽ xem lại.",
+    statuses: { new: "Mới", seen: "Acme đã xem", resolved: "Acme đã xử lý" },
+    replyFrom: "Acme trả lời:",
+    titleFailed: "Báo lỗi lần chạy này cho chúng tôi",
+    introFailed: (step: string) =>
+      `Lần chạy dừng ở bước “${step}”. Run lỗi không bị tính phí. Nếu bạn nghĩ bước này lẽ ra phải chạy được, kể cho chúng tôi nhé: bước lỗi và mã lỗi đã được gửi kèm, bạn không cần chép lại.`,
+    messagePlaceholderFailed: "Ví dụ: link này hôm qua vẫn chạy được; hoặc bạn đã thử chạy tiếp mà vẫn lỗi.",
+    titleOverlap: "Bạn nghĩ sao về cảnh báo trùng này?",
+    introOverlap: "Video này bị đánh dấu đỏ vì vượt mức trùng. Bạn thấy mức này chưa hợp lý, hay video vẫn dùng tốt? Cho chúng tôi biết nhé.",
+    reportFailed: "Báo lỗi này cho chúng tôi",
+    reportFailedHint: "Lẽ ra phải chạy được? Một phút của bạn giúp chúng tôi sửa nhanh hơn.",
+    rate: {
+      title: "Video lần này thế nào?",
+      body: "Một chạm thôi, giúp chúng tôi làm video tốt hơn.",
+      later: "Để sau",
+      thanks: (n: number) => (n ? `Cảm ơn bạn đã chấm ${n} sao cho lần chạy này!` : "Cảm ơn bạn đã đánh giá lần chạy này!"),
+      lowTitle: "Điều gì chưa ổn?",
+      lowPlaceholder: "Kể thêm nếu bạn muốn (không bắt buộc).",
+    },
+    missingBannerTitle: (n: number, total: number) => `${n}/${total} video chưa tạo được file`,
+    missingBannerBody: "Đây là lỗi phía chúng tôi và đã được ghi nhận tự động. Bạn vẫn xem và tải được các video còn lại.",
+    missingBannerCta: "Kể thêm cho chúng tôi",
+    guide: {
+      later: "Để sau",
+      send: "Gửi phản hồi",
+      failedTitle: "Bước này gặp sự cố",
+      failedBody:
+        "Đôi lúc trong quá trình chạy, chúng tôi không tránh khỏi sai sót. Nếu bạn thấy cần liên hệ với chúng tôi, hãy cho chúng tôi biết nhé.",
+      failedCtaTitle: "Báo lỗi ở đây",
+      failedCtaBody: "Cho chúng tôi biết tại đây nha 😉",
+      overlapTitle: "Bạn nghĩ sao về cảnh báo này?",
+      overlapBody: "Nếu bạn thấy mức trùng chưa hợp lý, hoặc video vẫn dùng tốt, cho chúng tôi biết tại đây nha 😉",
+      missingTitle: (n: number) => `Video ${n} chưa có file`,
+      missingBody:
+        "Lần chạy đã lên kế hoạch cho video này nhưng chưa tạo được file thành phẩm. Đây là lỗi phía chúng tôi và đã được ghi nhận tự động.",
+      missingCtaTitle: "Kể thêm cho chúng tôi",
+      missingCtaBody: "Bạn có cần video này không? Cho chúng tôi biết tại đây nha 😉 Vài giây của bạn giúp sửa lỗi nhanh hơn.",
+    },
   },
   notFound: {
     badge: "Lỗi 404",

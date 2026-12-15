@@ -28,6 +28,7 @@ import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { BillingService } from "../billing/billing.service.js";
 import { SettingsService } from "../billing/settings.service.js";
 import { StorageService } from "../billing/storage.service.js";
+import { FeedbackService } from "./feedback.service.js";
 import { DbService } from "../db/db.service.js";
 import { ProfilesService } from "../profiles/profiles.service.js";
 import { PipelineService } from "../pipeline/pipeline.service.js";
@@ -56,6 +57,7 @@ export class RunsService {
     private readonly settings: SettingsService,
     private readonly storageSvc: StorageService,
     private readonly db: DbService,
+    private readonly feedback: FeedbackService,
   ) {}
 
   /** Giá trị mặc định của form (định nghĩa trong @media/shared, không đọc từ .env). */
@@ -345,6 +347,13 @@ export class RunsService {
       });
     }
     videos.sort((a, b) => (a.index ?? Infinity) - (b.index ?? Infinity) || naturalOrder(a.name, b.name));
+    // Thiếu file final là lỗi hệ thống: tự ghi nhận sự cố (mỗi run một lần) để Acme xử lý dù người dùng chưa báo
+    const missing = videos.filter((v) => v.missing).map((v) => v.index);
+    if (missing.length) {
+      await this.feedback.recordIncident(id, "missing_file", { videos: missing, total: videos.length }).catch((e: Error) => {
+        this.logger.warn(`không ghi được sự cố thiếu file của run ${id}: ${e.message}`);
+      });
+    }
     return { videos, report };
   }
 

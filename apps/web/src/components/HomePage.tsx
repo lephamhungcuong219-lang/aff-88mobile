@@ -1,14 +1,15 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { lighterParams, PARAMS, type ParamValues } from "@media/shared";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { lighterParams, PARAMS, WELCOME_GUIDES, type GuideKey, type ParamValues } from "@media/shared";
 import { api, ApiError } from "@/client/api";
 import { rememberRun } from "@/client/run-cache";
 import { useT } from "@/i18n/client";
 import { apiErrorText } from "@/lib/errors";
-import { acceptFirstRun, refreshAccount, setPreferredKeys, useAccount, type KeyMode } from "@/lib/account";
-import { money, PRICE_ACME_KEYS, PRICE_OWN_KEYS } from "@/lib/pricing";
+import { acceptFirstRun, markGuideSeen, refreshAccount, setPreferredKeys, useAccount, type KeyMode } from "@/lib/account";
+import { FREE_VIDEOS_FIRST_WEEK, money, PRICE_ACME_KEYS, PRICE_OWN_KEYS, WEEKLY_FREE_CREDIT } from "@/lib/pricing";
+import { GuideTour, type GuideStep } from "./GuideTour";
 import { ArrowRightIcon, SlidersIcon } from "./icons";
 import { costState, estimateVideos, formFromValues, labelFor, maxVideosFor, showValue, ProcessSettingsPanel, validate, valuesFromForm, type Form } from "./ProcessSettings";
 import { Checkbox, Dialog } from "./ui";
@@ -33,6 +34,45 @@ export function HomePage() {
   /** Về từ một run bị khoá (bước Gemini hết lượt chạy lại): cấu hình nhẹ hơn đã điền sẵn. */
   const [prefill, setPrefill] = useState<{ runId: number; changed: string[]; before: ParamValues; after: ParamValues } | null>(null);
   const keys: KeyMode = account?.acmeKeysBusy ? "own" : (account?.preferredKeys ?? "acme");
+  /**
+   * Hướng dẫn làm quen: tự hiện cho tài khoản chưa xem (mỗi bước một khoá trong users.guides_seen), hoặc khi người
+   * dùng bấm "Xem lại hướng dẫn" (replay: không ghi gì lên server). Khoá `n` đổi để mở lại GuideTour từ đầu.
+   * Xong (hoặc bỏ qua) thì giữ `done`: không tự mở lại trong lần xem trang này, kể cả khi còn bước chưa ghi nhận.
+   */
+  const [tour, setTour] = useState<{ replay: boolean; n: number; done?: boolean } | null>(null);
+  const guidesSeen = account?.user ? (account.user.guidesSeen ?? []) : null;
+  const welcomeLeft = useMemo(() => (guidesSeen ? WELCOME_GUIDES.filter((k) => !guidesSeen.includes(k)) : []), [guidesSeen]);
+  const autoTour = !!account?.user && welcomeLeft.length > 0;
+  useEffect(() => {
+    // không chen vào giữa lúc đang chạy / hộp thoại điều khoản
+    if (autoTour && !tour && !disclaimer && !submitting) setTour({ replay: false, n: 1 });
+  }, [autoTour, tour, disclaimer, submitting]);
+  const openPanel = useCallback(() => setPanelOpen(true), []);
+  const tourSteps = useMemo<GuideStep[]>(() => {
+    const w = t.welcome;
+    const all: GuideStep[] = [
+      { key: "welcome-url", anchor: "welcome-url", title: w.urlTitle, body: w.urlBody },
+      { key: "welcome-settings", anchor: "welcome-settings", title: w.settingsTitle, body: w.settingsBody },
+      { key: "welcome-basic", anchor: "welcome-basic", title: w.basicTitle, body: w.basicBody, prepare: openPanel },
+      { key: "welcome-voice", anchor: "welcome-voice", title: w.voiceTitle, body: w.voiceBody, prepare: openPanel },
+      { key: "welcome-advanced", anchor: "welcome-advanced", title: w.advancedTitle, body: w.advancedBody, prepare: openPanel },
+      {
+        key: "welcome-keys",
+        anchor: "welcome-keys",
+        title: w.keysTitle,
+        body: w.keysBody(money(PRICE_ACME_KEYS), money(PRICE_OWN_KEYS), FREE_VIDEOS_FIRST_WEEK),
+        prepare: openPanel,
+      },
+      { key: "welcome-cost", anchor: "welcome-cost", title: w.costTitle, body: w.costBody(money(WEEKLY_FREE_CREDIT)), prepare: openPanel },
+      { key: "welcome-run", anchor: "welcome-run", title: w.runTitle, body: w.runBody, prepare: openPanel },
+    ];
+    // tài khoản đã xem vài bước (ví dụ rời trang giữa chừng): chỉ hiện các bước còn lại
+    return tour?.replay ? all : all.filter((s) => (welcomeLeft as readonly GuideKey[]).includes(s.key));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- danh sách bước chốt lúc mở tour (GuideTour giữ bản đầu)
+  }, [t, tour?.n, openPanel]);
+  const seeGuide = (key: GuideKey) => {
+    if (!tour?.replay) void markGuideSeen(key);
+  };
 
   // Giá trị mặc định lấy từ .env của server; không kết nối được thì dùng mặc định của script
   useEffect(() => {
@@ -119,6 +159,7 @@ export function HomePage() {
         <p className="hero__sub">{t.home.subtitle}</p>
         <form
           className="urlform"
+          data-guide="welcome-url"
           onSubmit={(e) => {
             e.preventDefault();
             execute();
@@ -164,10 +205,17 @@ export function HomePage() {
         )}
         <div className={`hero__helper${error && !panelOpen ? " is-error" : ""}`}>
           <span>{error && !panelOpen ? error : t.home.helper}</span>
-          <button type="button" className="settings-btn" onClick={() => setPanelOpen(true)} aria-expanded={panelOpen}>
-            <SlidersIcon />
-            {t.home.settings}
-          </button>
+          <span className="hero__actions">
+            {account?.user && !autoTour && (
+              <button type="button" className="hero__tour" onClick={() => setTour((x) => ({ replay: true, n: (x?.n ?? 0) + 1 }))}>
+                {t.welcome.replay}
+              </button>
+            )}
+            <button type="button" className="settings-btn" data-guide="welcome-settings" onClick={() => setPanelOpen(true)} aria-expanded={panelOpen}>
+              <SlidersIcon />
+              {t.home.settings}
+            </button>
+          </span>
         </div>
       </div>
 
@@ -187,6 +235,16 @@ export function HomePage() {
           onExecute={execute}
           original={original}
           setOriginal={setOriginal}
+        />
+      )}
+
+      {tour && !tour.done && tourSteps.length > 0 && (
+        <GuideTour
+          key={tour.n}
+          steps={tourSteps}
+          onDone={seeGuide}
+          onSkip={(rest) => rest.forEach(seeGuide)}
+          onFinish={() => setTour((x) => (x ? { ...x, done: true } : x))}
         />
       )}
 

@@ -1,3 +1,4 @@
+import { GUIDE_KEYS } from "@media/shared";
 import { expect, test } from "./support.ts";
 
 /** Trang Video của lần chạy (ngoài hướng dẫn bắt buộc, xem guide-tour.spec.ts): xem, chuyển video, dọn / xoá. */
@@ -18,7 +19,7 @@ test.describe("Trang Video", () => {
   });
 
   test("nút video trùng ở mục Đoạn trùng dài nhất mở video đó", async ({ page, api }) => {
-    api.seen = ["overlap-source", "overlap-videos"]; // đã xác nhận hướng dẫn: chỉ còn màu đỏ
+    api.seen = [...GUIDE_KEYS]; // đã xác nhận hướng dẫn: chỉ còn màu đỏ
     await page.goto("/runs/101/videos");
     const chip = page.locator(".overlap__chip.is-over");
     await expect(chip).toHaveText(/Video 3\s*4,10 giây/);
@@ -27,7 +28,7 @@ test.describe("Trang Video", () => {
   });
 
   test("cảnh báo đoạn trùng với video gốc chỉ hiện bằng số đỏ, không có dòng chữ", async ({ page, api }) => {
-    api.seen = ["overlap-source", "overlap-videos"];
+    api.seen = [...GUIDE_KEYS];
     await page.goto("/runs/103/videos");
     await expect(page.locator(".overlap__value.is-over")).toContainText("3,80 giây");
     await expect(page.locator(".review--warn")).toHaveCount(0);
@@ -42,7 +43,7 @@ test.describe("Trang Video", () => {
   });
 
   test("không còn cảnh báo chỉ bằng chữ ở mọi video của mọi run", async ({ page, api }) => {
-    api.seen = ["overlap-source", "overlap-videos"];
+    api.seen = [...GUIDE_KEYS];
     for (const id of [101, 102, 103, 104, 107]) {
       await page.goto(`/runs/${id}/videos`);
       const items = page.locator(".vitem");

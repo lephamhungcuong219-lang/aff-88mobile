@@ -160,6 +160,28 @@ function Block({ block }: { block: DocBlock }) {
           ))}
         </div>
       );
+    case "figure":
+      return (
+        <figure className="doc-fig">
+          <a href={block.src} target="_blank" rel="noreferrer" className="doc-fig__img">
+            {/* ảnh tĩnh trong public/: không cần next/image */}
+            <img src={block.src} alt={block.alt} loading="lazy" width={1280} height={860} />
+          </a>
+          <figcaption>
+            <span className="doc-fig__caption">{block.caption}</span>
+            {block.marks && (
+              <ol className="doc-fig__marks">
+                {block.marks.map((m, i) => (
+                  <li key={i}>
+                    <b>{i + 1}</b>
+                    <span>{m}</span>
+                  </li>
+                ))}
+              </ol>
+            )}
+          </figcaption>
+        </figure>
+      );
     case "qa":
       return (
         <div className="steps-list">

@@ -201,6 +201,34 @@ const en = {
     missingKeysBody: "Runs with your own keys need both an Apify token and a Gemini API key.",
     openProfile: "Open your profile",
   },
+  welcome: {
+    skip: "Skip the tour",
+    replay: "Replay the tour",
+    urlTitle: "Start with a Douyin link",
+    urlBody:
+      "Paste the full link of a public Douyin video here and press Enter. Acme downloads it, splits it into scenes, writes a Vietnamese voice-over and assembles several short videos.",
+    settingsTitle: "Process settings",
+    settingsBody:
+      "Before running, you can change the number of videos, their length, the voices and the limits. Leave everything as is and Acme uses the defaults. Let’s look at the main parts of this panel.",
+    basicTitle: "01 · Number and length of videos",
+    basicBody:
+      "Pick the minimum and maximum number of videos and how long each one is. Every finished video is charged on its own, so the number of videos sets the cost. Not sure? Enter the source video’s length in the estimate box and press \"Use N\".",
+    voiceTitle: "02 · Voice-over",
+    voiceBody:
+      "Pick one or more voices (each video uses one of them), the accent and the speaking rate. The voice-over is written by AI from the source video: check figures and product names before posting.",
+    advancedTitle: "03 · Advanced",
+    advancedBody:
+      "Limits on reusing scenes and on passages kept from the source, music, subtitles and Gemini auto-retry. The \"maximum\" values here are also the thresholds Acme uses to mark overlap warnings in red. A dot next to the title means you changed something; \"Reset to defaults\" is at the bottom of the panel.",
+    keysTitle: "Which keys do you run with?",
+    keysBody: (acme: string, own: string, free: number) =>
+      `Acme’s keys: ${acme} per video, nothing to set up. Your keys: ${own} per video, plus the AI cost you pay Apify and Google Gemini yourself; save both keys in your Profile first. In your first week, the first ${free} videos on Acme’s keys are free.`,
+    costTitle: "How you’re charged",
+    costBody: (weekly: string) =>
+      `This is an estimate. When a run starts, Acme holds credit for the maximum number of videos; when it finishes, only the finished videos are charged and the rest goes back to your wallet. Failed or cancelled runs are free. You get ${weekly} of free credit every week; if you run short, top up or switch to your own keys.`,
+    runTitle: "Ready to run",
+    runBody:
+      "Once the link is in, press Execute (or Ctrl/⌘ + Enter). Before your first run Acme asks you to accept the terms. Then follow each step, and watch and download your videos on the Videos tab. To see this tour again, press \"Replay the tour\" on the home page.",
+  },
   firstRun: {
     title: "Before your first run",
     body: "Acme is a tool that helps you edit videos. You are fully responsible for the rights and copyright of the content you add, edit and publish, including the Douyin videos you paste here. Acme is not legally responsible for any copyright issue arising from that content.",
@@ -745,6 +773,8 @@ const en = {
     issues: {
       missing_video: "This video is missing",
       other_videos: "Other videos are broken too",
+      should_have_worked: "This step should have worked",
+      overlap_disagree: "The overlap limit seems wrong",
       slow: "Took too long",
       voiceover: "Wrong voice-over or subtitles",
       quality: "Poor picture or sound",
@@ -765,6 +795,42 @@ const en = {
     thanksBody: (n: number) => `We got your feedback about Video ${n} and will look into this run.`,
     sentAt: (when: string) => `Sent ${when}`,
     sendMore: "Send more feedback",
+    thanksRun: "We got your feedback about this run and will look into it.",
+    statuses: { new: "New", seen: "Seen by Acme", resolved: "Resolved by Acme" },
+    replyFrom: "Acme replied:",
+    titleFailed: "Report this failed run to us",
+    introFailed: (step: string) =>
+      `The run stopped at “${step}”. Failed runs are not charged. If you think this step should have worked, tell us: the failed step and error code are attached, no need to copy them.`,
+    messagePlaceholderFailed: "For example: this link worked yesterday, or you resumed and it failed again.",
+    titleOverlap: "What do you think of this overlap warning?",
+    introOverlap: "This video is marked red for going over an overlap limit. Does the limit seem wrong, or is the video fine to use? Let us know.",
+    reportFailed: "Report this to us",
+    reportFailedHint: "Should this have worked? A minute from you helps us fix it faster.",
+    rate: {
+      title: "How did the videos turn out?",
+      body: "One tap helps us make better videos.",
+      later: "Later",
+      thanks: (n: number) => (n ? `Thanks for rating this run ${n} star${n > 1 ? "s" : ""}!` : "Thanks for rating this run!"),
+      lowTitle: "What was not right?",
+      lowPlaceholder: "Tell us more if you like (optional).",
+    },
+    missingBannerTitle: (n: number, total: number) => `${n}/${total} videos have no file`,
+    missingBannerBody: "This is a problem on our side and has been logged automatically. You can still watch and download the other videos.",
+    missingBannerCta: "Tell us more",
+    guide: {
+      later: "Later",
+      send: "Send feedback",
+      failedTitle: "This step ran into a problem",
+      failedBody: "Sometimes things go wrong on our side while a run is going. If you feel you need to reach us, please let us know.",
+      failedCtaTitle: "Report it here",
+      failedCtaBody: "Tell us right here 😉",
+      overlapTitle: "What do you think of this warning?",
+      overlapBody: "If the overlap limit seems wrong, or the video is fine to use, tell us right here 😉",
+      missingTitle: (n: number) => `Video ${n} has no file`,
+      missingBody: "The run planned this video but could not produce the finished file. This is a problem on our side and has been logged automatically.",
+      missingCtaTitle: "Tell us more",
+      missingCtaBody: "Do you need this video? Tell us right here 😉 A few seconds from you help us fix it faster.",
+    },
   },
   notFound: {
     badge: "Error 404",

@@ -49,7 +49,9 @@ export class AdminService {
         (select coalesce(sum(amount), 0) from topup_orders where status = 'paid') as topped_up,
         (select coalesce(sum(-(paid_delta + free_delta)), 0) from ledger where kind in ('run', 'storage')) as spent,
         (select coalesce(sum(paid_balance), 0) from wallets) as paid_balances,
-        (select count(*) from payment_events where status = 'unmatched') as unmatched_payments`;
+        (select count(*) from payment_events where status = 'unmatched') as unmatched_payments,
+        (select count(*) from feedback where status = 'new') as feedback_new,
+        (select count(*) from run_incidents where resolved_at is null) as open_incidents`;
     const settings = await this.settings.get();
     return {
       counts: Object.fromEntries(Object.entries(counts ?? {}).map(([k, v]) => [k, Number(v ?? 0)])),

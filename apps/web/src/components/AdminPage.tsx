@@ -11,8 +11,16 @@ import { ApiError, request } from "@/client/api";
 import { refreshAccount } from "@/lib/account";
 import { fileSize } from "@/lib/format";
 import { KEEP_DAYS_PARTS, money, STORAGE_PLANS } from "@/lib/pricing";
+import type { FeedbackTrigger } from "@media/shared";
+import { FeedbackTab, PlaybookTab, StatsStrip, type FeedbackStats } from "./AdminFeedback";
 
-type Tab = "overview" | "users" | "runs" | "orders" | "keys" | "audit";
+type Tab = "overview" | "ux" | "feedback" | "users" | "runs" | "orders" | "keys" | "audit";
+const TABS: Tab[] = ["overview", "ux", "feedback", "users", "runs", "orders", "keys", "audit"];
+/** "#ux", "#feedback"…: mở thẳng tab đó (gửi link cho nhân viên). */
+const tabFromHash = (): Tab => {
+  const h = typeof window === "undefined" ? "" : window.location.hash.slice(1);
+  return (TABS as string[]).includes(h) ? (h as Tab) : "overview";
+};
 
 interface Overview {
   counts: Record<string, number>;
@@ -59,8 +67,21 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString("vi-VN"
 
 export function AdminPage() {
   const [authed, setAuthed] = useState<boolean | null>(null);
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTabState] = useState<Tab>("overview");
   const [userId, setUserId] = useState<number | null>(null);
+  const [inboxTrigger, setInboxTrigger] = useState<FeedbackTrigger | "">("");
+  const [newFeedback, setNewFeedback] = useState<number | null>(null);
+  const setTab = useCallback((next: Tab) => {
+    setTabState(next);
+    window.history.replaceState(window.history.state, "", next === "overview" ? window.location.pathname : `#${next}`);
+  }, []);
+  // mở link "#ux" / "#feedback" khi đang ở trang admin (chỉ đổi hash, không tải lại trang)
+  useEffect(() => {
+    const sync = () => setTabState(tabFromHash());
+    sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -89,6 +110,15 @@ export function AdminPage() {
     return () => clearTimeout(timer);
   }, [toast]);
 
+  // số phản hồi mới: hiện trên tab, để nhân viên thấy ngay khi mở trang admin
+  useEffect(() => {
+    if (!authed) return;
+    adm<FeedbackStats>("/feedback/stats").then(
+      (s) => setNewFeedback(s.new),
+      () => undefined,
+    );
+  }, [authed, tab]);
+
   if (authed === null) return <div className="adm">Đang tải…</div>;
   if (!authed) return <Login onDone={() => setAuthed(true)} />;
 
@@ -96,16 +126,32 @@ export function AdminPage() {
     setUserId(id);
     setTab("users");
   };
+  const openInbox = (trigger: FeedbackTrigger | "") => {
+    setInboxTrigger(trigger);
+    setTab("feedback");
+  };
 
   return (
     <div className="adm">
       <header className="adm__head">
         <b>Acme admin</b>
         <span className="adm__muted">Backdoor cho dev · mọi thao tác được ghi nhật ký</span>
+        <a
+          className={`adm__ux-link${tab === "ux" ? " is-on" : ""}`}
+          href="#ux"
+          onClick={(e) => {
+            e.preventDefault();
+            setTab("ux");
+          }}
+        >
+          📘 Trải nghiệm người dùng
+        </a>
         <nav className="adm__tabs">
           {(
             [
               ["overview", "Tổng quan"],
+              ["ux", "Trải nghiệm người dùng"],
+              ["feedback", newFeedback ? `Phản hồi (${newFeedback} mới)` : "Phản hồi"],
               ["users", "Người dùng"],
               ["runs", "Run / video"],
               ["orders", "Nạp tiền"],
@@ -123,7 +169,9 @@ export function AdminPage() {
         </button>
       </header>
       {toast && <div className={`adm__toast ${toast.ok ? "is-ok" : "is-err"}`}>{toast.text}</div>}
-      {tab === "overview" && <OverviewTab run={run} />}
+      {tab === "overview" && <OverviewTab run={run} openTab={setTab} />}
+      {tab === "ux" && <PlaybookTab openInbox={openInbox} />}
+      {tab === "feedback" && <FeedbackTab key={inboxTrigger} run={run} openUser={openUser} openPlaybook={() => setTab("ux")} initialTrigger={inboxTrigger} />}
       {tab === "users" && <UsersTab run={run} userId={userId} setUserId={setUserId} />}
       {tab === "runs" && <RunsTab run={run} openUser={openUser} />}
       {tab === "orders" && <OrdersTab run={run} openUser={openUser} />}
@@ -162,8 +210,12 @@ function Login({ onDone }: { onDone: () => void }) {
 
 // ---------------------------------------------------------------- Tổng quan
 
-function OverviewTab({ run }: { run: Runner }) {
+function OverviewTab({ run, openTab }: { run: Runner; openTab: (t: Tab) => void }) {
   const [data, setData] = useState<Overview | null>(null);
+  const [fb, setFb] = useState<FeedbackStats | null>(null);
+  useEffect(() => {
+    void run(() => adm<FeedbackStats>("/feedback/stats")).then((d) => d && setFb(d));
+  }, [run]);
   const [cap, setCap] = useState("");
   const [sweep, setSweep] = useState<{ dryRun: boolean; jobs: { jobId: string; runIds: number[]; userId: number; keptUntil: string; bytes: number }[]; freedBytes: number; expiredOrders: number; parts: { jobId: string; userId: number }[]; partsFreedBytes: number } | null>(null);
   const load = useCallback(() => {
@@ -188,10 +240,24 @@ function OverviewTab({ run }: { run: Runner }) {
     spent: "Tổng đã tiêu (run + dung lượng)",
     paid_balances: "Tổng credit đã nạp còn lại",
     unmatched_payments: "Chuyển khoản không khớp đơn",
+    feedback_new: "Phản hồi chưa xem",
+    open_incidents: "Sự cố tự phát hiện chưa xử lý",
   };
   const isMoney = (k: string) => ["topped_up", "spent", "paid_balances"].includes(k);
   return (
     <div className="adm__grid">
+      <section className="adm__card adm__wide adm__card--accent">
+        <div className="adm__row">
+          <h3 style={{ margin: 0, marginRight: "auto" }}>Chăm sóc khách hàng</h3>
+          <button type="button" className="btn btn--sm btn--primary" onClick={() => openTab("feedback")}>
+            Mở hộp thư Phản hồi
+          </button>
+          <button type="button" className="btn btn--sm" onClick={() => openTab("ux")}>
+            📘 Trải nghiệm người dùng: app xử lý từng kịch bản run thế nào
+          </button>
+        </div>
+        {fb ? <StatsStrip stats={fb} /> : <p className="adm__muted">Đang tải…</p>}
+      </section>
       <section className="adm__card">
         <h3>Số liệu</h3>
         <table className="adm__kv">

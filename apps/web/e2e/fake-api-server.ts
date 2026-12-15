@@ -12,7 +12,8 @@ import { createServer } from "node:http";
 import { FakeApi } from "./fake-api.ts";
 
 const PORT = Number(process.env.FAKE_API_PORT ?? 4012);
-let api = new FakeApi();
+// demo như tài khoản mới: có cả hướng dẫn làm quen ở trang chủ
+let api = new FakeApi({ seedFeedback: true, welcome: true });
 
 createServer(async (req, res) => {
   const { pathname, search } = new URL(req.url ?? "/", "http://localhost");
@@ -24,7 +25,7 @@ createServer(async (req, res) => {
   } catch {
     body = undefined;
   }
-  if (pathname === "/__fake/reset" && req.method === "POST") api = new FakeApi();
+  if (pathname === "/__fake/reset" && req.method === "POST") api = new FakeApi({ seedFeedback: true, welcome: true });
   if (pathname.startsWith("/__fake/")) {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ seen: api.seen, posts: api.posts }));

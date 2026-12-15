@@ -70,11 +70,40 @@ export function transferContent(code: string): string {
 export type AuthMethod = "google" | "phone" | "dev";
 
 /**
- * Hướng dẫn hiện một lần cho mỗi tài khoản, lần đầu gặp:
+ * Hướng dẫn hiện một lần cho mỗi tài khoản, lần đầu gặp (mỗi khoá là một bước):
  * - overlap-source: đoạn trùng với video gốc vượt mức tối đa (số giây tô đỏ)
  * - overlap-videos: đoạn trùng với một video khác vượt mức tối đa (nút video tô đỏ)
+ * - overlap-feedback: bước cuối của hướng dẫn cảnh báo trùng, chỉ tới chỗ gửi phản hồi
+ * - run-failed: run lỗi do hệ thống, chỉ vào bước lỗi
+ * - run-failed-feedback: chỉ tới nút báo lỗi của run lỗi
+ * - missing-file: video thiếu file final, chỉ vào video đó
+ * - missing-file-feedback: chỉ tới form phản hồi của video thiếu file
  */
-export const GUIDE_KEYS = ["overlap-source", "overlap-videos"] as const;
+/**
+ * Hướng dẫn làm quen ở trang chủ cho người dùng mới (theo thứ tự hiện): link Douyin → cài đặt xử lý → số video &
+ * thời lượng → giọng đọc → nâng cao → chọn key → cách tính phí → nút Chạy.
+ */
+export const WELCOME_GUIDES = [
+  "welcome-url",
+  "welcome-settings",
+  "welcome-basic",
+  "welcome-voice",
+  "welcome-advanced",
+  "welcome-keys",
+  "welcome-cost",
+  "welcome-run",
+] as const;
+
+export const GUIDE_KEYS = [
+  ...WELCOME_GUIDES,
+  "overlap-source",
+  "overlap-videos",
+  "overlap-feedback",
+  "run-failed",
+  "run-failed-feedback",
+  "missing-file",
+  "missing-file-feedback",
+] as const;
 export type GuideKey = (typeof GUIDE_KEYS)[number];
 
 export interface UserDto {

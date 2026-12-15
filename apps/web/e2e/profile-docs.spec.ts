@@ -46,11 +46,20 @@ test.describe("Tài liệu", () => {
       "Acme cảnh báo những gì",
       "Lần đầu nhận cảnh báo: hướng dẫn bắt buộc",
       "Các lần sau: chỉ còn màu đỏ",
+      "Khi lần chạy gặp sự cố: báo lỗi và phản hồi",
       "Acme không chịu trách nhiệm",
       "Việc bạn phải làm trước khi đăng",
     ]) {
       await expect(page.getByRole("heading", { name: heading })).toBeVisible();
     }
     await expect(page.locator("main").getByText("Rời trang khi hướng dẫn đang hiện", { exact: true }).first()).toBeVisible();
+    // ảnh minh hoạ có đánh dấu: tải được, kèm chú thích từng dấu số
+    const figures = page.locator("figure.doc-fig");
+    await expect(figures).toHaveCount(10);
+    for (const img of await page.locator("figure.doc-fig img").all()) {
+      await img.scrollIntoViewIfNeeded();
+      await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(1280);
+    }
+    await expect(page.locator("#feedback .doc-fig__marks").first()).toContainText("Bước bị lỗi");
   });
 });

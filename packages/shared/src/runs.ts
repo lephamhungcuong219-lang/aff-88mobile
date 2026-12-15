@@ -170,7 +170,17 @@ export interface FinalVideosDto {
 // ----- Phản hồi của người dùng về một lần chạy / một video -----
 
 /** Vấn đề người dùng gặp, chọn nhiều. */
-export const FEEDBACK_ISSUES = ["missing_video", "other_videos", "slow", "voiceover", "quality", "charge", "other"] as const;
+export const FEEDBACK_ISSUES = [
+  "missing_video",
+  "other_videos",
+  "should_have_worked",
+  "overlap_disagree",
+  "slow",
+  "voiceover",
+  "quality",
+  "charge",
+  "other",
+] as const;
 export type FeedbackIssue = (typeof FEEDBACK_ISSUES)[number];
 
 /** Ba mục chấm 1–5 sao. */
@@ -179,10 +189,55 @@ export type FeedbackRatingKey = (typeof FEEDBACK_RATINGS)[number];
 
 export const FEEDBACK_MESSAGE_MAX = 2000;
 
+/**
+ * Phản hồi được gửi từ đâu (CTA nào). Admin lọc theo đây; trang "Trải nghiệm người dùng" của admin mô tả từng loại.
+ * - manual: dòng "Bạn thấy video này bị lỗi?" người dùng tự mở
+ * - success_prompt: thẻ chấm sao sau run thành công, không cảnh báo
+ * - run_failed: CTA ở banner / ô lỗi của run lỗi
+ * - overlap: bước cuối hướng dẫn cảnh báo trùng (hoặc form mở từ video vượt mức)
+ * - missing: video thiếu file final
+ */
+export const FEEDBACK_TRIGGERS = ["manual", "success_prompt", "run_failed", "overlap", "missing"] as const;
+export type FeedbackTrigger = (typeof FEEDBACK_TRIGGERS)[number];
+
+/** Trạng thái xử lý phía Acme: mới → đã xem → đã xử lý (người dùng thấy "đã xử lý" và lời nhắn của Acme). */
+export const FEEDBACK_STATUSES = ["new", "seen", "resolved"] as const;
+export type FeedbackStatus = (typeof FEEDBACK_STATUSES)[number];
+
+/** Ảnh chụp ngữ cảnh lúc gửi, server tự điền từ run (người dùng không phải kể lại). */
+export interface FeedbackContext {
+  runStatus?: RunStatus;
+  failedStep?: StepKey | null;
+  errorCode?: string | null;
+  errorKind?: ErrorKind | null;
+  keyMode?: "acme" | "own" | null;
+}
+
+/**
+ * Lỗi do người dùng tự sửa được (key của họ, link sai, đã chạy quá số lần) hay lỗi phía hệ thống. Lỗi hệ thống mới
+ * hiện hướng dẫn mời báo lỗi; lỗi người dùng đã có cách xử lý trong thông báo, mời báo lỗi chỉ thêm nhiễu.
+ */
+export type ErrorKind = "user" | "system";
+
+/** Lỗi luôn do người dùng tự sửa được. */
+export const USER_FIXABLE_ERRORS = ["E_INPUT", "E_DOWNLOAD", "E_RETRY_LIMIT", "E_RETRY_SAME_CONFIG", "E_NO_GOOD_VIDEOS"] as const;
+/** Lỗi về key / hạn mức: do người dùng khi chạy bằng key của họ, do Acme khi chạy bằng key của Acme. */
+export const KEY_ERRORS = ["E_AUTH", "E_QUOTA_DAILY", "E_QUOTA", "E_RATE_LIMIT"] as const;
+
+export function errorKind(code: string | null | undefined, keyMode: "acme" | "own" | null | undefined): ErrorKind {
+  if (code && (USER_FIXABLE_ERRORS as readonly string[]).includes(code)) return "user";
+  if (code && (KEY_ERRORS as readonly string[]).includes(code)) return keyMode === "own" ? "user" : "system";
+  return "system";
+}
+
 /** `POST /api/runs/:id/feedback`. Cần ít nhất một mức sao, một vấn đề hoặc lời nhắn. */
 export interface CreateFeedbackRequest {
   /** Video được phản hồi (null: cả lần chạy). */
   videoIndex: number | null;
+  /** CTA đã mở form (mặc định manual). */
+  trigger?: FeedbackTrigger;
+  /** Bước người dùng đang báo lỗi (run lỗi). */
+  stepKey?: StepKey | null;
   ratings: Partial<Record<FeedbackRatingKey, number>>;
   issues: FeedbackIssue[];
   message: string;
@@ -194,6 +249,11 @@ export interface FeedbackDto extends CreateFeedbackRequest {
   id: number;
   /** null: lần chạy đã bị xoá (phản hồi vẫn được giữ). */
   runId: number | null;
+  trigger: FeedbackTrigger;
+  status: FeedbackStatus;
+  /** Lời nhắn của Acme gửi lại người dùng (hiện ở form đã gửi). */
+  reply: string | null;
+  resolvedAt: string | null;
   createdAt: string;
 }
 

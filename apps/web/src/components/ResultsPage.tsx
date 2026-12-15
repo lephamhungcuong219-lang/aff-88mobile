@@ -9,7 +9,7 @@ import { useLocale, useT } from "@/i18n/client";
 import { markGuideSeen, priceFor, storagePackActive, useAccount, useRequireSignIn } from "@/lib/account";
 import { date, fileSize } from "@/lib/format";
 import { KEEP_DAYS_FREE, KEEP_DAYS_PACK, money } from "@/lib/pricing";
-import { FeedbackForm } from "./Feedback";
+import { FeedbackForm, QuickRating } from "./Feedback";
 import { GuideTour, type GuideStep } from "./GuideTour";
 import { ReviewOkIcon } from "./icons";
 import { enumLabel, labelFor } from "./ProcessSettings";
@@ -37,6 +37,10 @@ export function ResultsPage() {
   // "#settings" = tab "Cài đặt đã dùng" (mở từ tab Tiến độ); đọc ngay khi dựng để gạch chân trượt thẳng tới đó
   const [tab, setTab] = useState<Tab>(() => (typeof window !== "undefined" && window.location.hash === "#settings" ? "settings" : "videos"));
   const [cleaning, setCleaning] = useState(false);
+  // form phản hồi đang mở ở video nào (tên file): mở từ dòng "Bạn thấy video này bị lỗi?" hoặc từ bước cuối hướng dẫn
+  const [reportOpen, setReportOpen] = useState<string | null>(null);
+  // đã xem một video / bấm tải về: lúc đó mới hỏi chấm sao (chấm trước khi xem thì không có nghĩa)
+  const [engaged, setEngaged] = useState(false);
 
   useEffect(() => {
     if (window.location.hash === "#settings") setTab("settings");
@@ -129,9 +133,40 @@ export function ResultsPage() {
         ),
       });
     }
+    // bước cuối của mọi hướng dẫn: chỉ tới chỗ gửi phản hồi (form đang mở thì không cần)
+    if (pending.includes("overlap-feedback") && reportOpen !== video?.name) {
+      guides.push({
+        key: "overlap-feedback",
+        anchor: "video-feedback",
+        title: t.feedback.guide.overlapTitle,
+        body: t.feedback.guide.overlapBody,
+        action: { label: t.feedback.guide.send, laterLabel: t.feedback.guide.later, run: () => video && setReportOpen(video.name) },
+      });
+    }
+    if (pending.includes("missing-file") && video) {
+      guides.push({
+        key: "missing-file",
+        anchor: "missing-file",
+        title: t.feedback.guide.missingTitle(video.index ?? current + 1),
+        body: t.feedback.guide.missingBody,
+      });
+    }
+    if (pending.includes("missing-file-feedback")) {
+      guides.push({
+        key: "missing-file-feedback",
+        anchor: "video-feedback",
+        title: t.feedback.guide.missingCtaTitle,
+        body: t.feedback.guide.missingCtaBody,
+        action: { label: t.feedback.guide.send, laterLabel: t.feedback.guide.later, run: focusFeedback },
+      });
+    }
   }
 
+  const firstMissing = videos.findIndex((v) => v.missing);
+  const showRating = tab === "videos" && view.status === "success" && present.length > 0 && overCount === 0 && missingCount === 0;
+
   const downloadAll = () => {
+    setEngaged(true);
     // Chưa có endpoint zip: tải lần lượt từng file
     present.forEach((v, i) => {
       setTimeout(() => {
@@ -155,7 +190,7 @@ export function ResultsPage() {
               {t.results.cleanOrDelete}
             </button>
             {present.length > 0 && (
-              <button type="button" className="btn btn--primary" onClick={downloadAll}>
+              <button type="button" className="btn btn--primary" onClick={downloadAll} data-guide="download-all">
                 {t.results.downloadAll(fileSize(total))}
               </button>
             )}
@@ -198,6 +233,27 @@ export function ResultsPage() {
             )}
           </div>
         </div>
+
+        {tab === "videos" && missingCount > 0 && (
+          <div className="banner banner--warning missing-banner">
+            <MissingMark size="sm" />
+            <div className="missing-banner__text">
+              <span className="banner__title">{t.feedback.missingBannerTitle(missingCount, videos.length)}</span>
+              <span>{t.feedback.missingBannerBody}</span>
+            </div>
+            <button
+              type="button"
+              className="btn btn--sm"
+              onClick={() => {
+                if (firstMissing >= 0) setCurrent(firstMissing);
+                focusFeedback();
+              }}
+            >
+              {t.feedback.missingBannerCta}
+            </button>
+          </div>
+        )}
+        {showRating && <QuickRating key={view.id} runId={view.id} engaged={engaged} />}
 
         {tab === "settings" ? (
           <section className="card">
@@ -269,7 +325,7 @@ export function ResultsPage() {
 
             <div className={`player${video.missing ? " player--missing" : ""}`}>
               {video.missing ? (
-                <div className="player__missing">
+                <div className="player__missing" data-guide="missing-file">
                   <MissingMark size="lg" />
                   <b>{t.feedback.missingPlayer}</b>
                   <span>{t.feedback.missingPlayerBody}</span>
@@ -283,6 +339,7 @@ export function ResultsPage() {
                   preload="metadata"
                   onLoadedMetadata={() => allowThumbs(1)}
                   onError={() => allowThumbs(1)}
+                  onPlay={() => setEngaged(true)}
                 />
               )}
             </div>
@@ -304,7 +361,7 @@ export function ResultsPage() {
                     {t.feedback.missingFile}
                   </button>
                 ) : (
-                  <a className="btn" href={api.fileUrl(view.id, video.name, true)} download={video.name}>
+                  <a className="btn" href={api.fileUrl(view.id, video.name, true)} download={video.name} onClick={() => setEngaged(true)}>
                     {t.results.download(fileSize(video.sizeBytes))}
                   </a>
                 )}
@@ -357,9 +414,23 @@ export function ResultsPage() {
               )}
               {/* video thiếu file: form mở sẵn ngay dưới mô tả; video có file: gọn trong một dòng, bấm mới mở */}
               {video.missing ? (
-                <FeedbackForm key={`${view.id}-${video.name}`} runId={view.id} videoIndex={video.index ?? current + 1} missing presetIssues={["missing_video"]} />
+                <FeedbackForm
+                  key={`${view.id}-${video.name}`}
+                  runId={view.id}
+                  videoIndex={video.index ?? current + 1}
+                  trigger="missing"
+                  presetIssues={["missing_video"]}
+                  guide="video-feedback"
+                />
               ) : (
-                <ReportProblem key={`${view.id}-${video.name}`} runId={view.id} videoIndex={video.index ?? current + 1} />
+                <ReportProblem
+                  key={`${view.id}-${video.name}`}
+                  runId={view.id}
+                  videoIndex={video.index ?? current + 1}
+                  over={isOver(video)}
+                  open={reportOpen === video.name}
+                  setOpen={(open) => setReportOpen(open ? video.name : null)}
+                />
               )}
             </div>
           </section>
@@ -399,13 +470,26 @@ function MissingMark({ size, label }: { size: "sm" | "lg"; label?: string }) {
   );
 }
 
-/** Video có file: một dòng "Bạn thấy video này bị lỗi?", bấm thì mở form phản hồi. */
-function ReportProblem({ runId, videoIndex }: { runId: number; videoIndex: number }) {
+/**
+ * Video có file: một dòng "Bạn thấy video này bị lỗi?", bấm thì mở form phản hồi. Video vượt mức trùng: form hỏi về
+ * cảnh báo (trigger overlap). `data-guide="video-feedback"`: bước cuối hướng dẫn chỉ vào đây.
+ */
+function ReportProblem({ runId, videoIndex, over, open, setOpen }: { runId: number; videoIndex: number; over: boolean; open: boolean; setOpen: (open: boolean) => void }) {
   const t = useT();
-  const [open, setOpen] = useState(false);
-  if (open) return <FeedbackForm runId={runId} videoIndex={videoIndex} onClose={() => setOpen(false)} />;
+  if (open) {
+    return (
+      <FeedbackForm
+        runId={runId}
+        videoIndex={videoIndex}
+        trigger={over ? "overlap" : "manual"}
+        presetIssues={over ? ["overlap_disagree"] : []}
+        onClose={() => setOpen(false)}
+        guide="video-feedback"
+      />
+    );
+  }
   return (
-    <button type="button" className="report-problem" onClick={() => setOpen(true)}>
+    <button type="button" className={`report-problem${over ? " report-problem--over" : ""}`} onClick={() => setOpen(true)} data-guide="video-feedback">
       <span className="report-problem__icon" aria-hidden>
         ?
       </span>
@@ -450,13 +534,34 @@ function runLimits(run: RunDetailDto | null | undefined): Limits {
   };
 }
 
-/** Hướng dẫn video này cần hiện: vượt mức tối đa của run mà tài khoản chưa xác nhận hướng dẫn đó. */
+/**
+ * Hướng dẫn video này cần hiện, theo thứ tự, mà tài khoản chưa xác nhận: vượt mức trùng (rồi bước chỉ tới chỗ gửi
+ * phản hồi), hoặc thiếu file final (chỉ vào video, rồi tới form phản hồi).
+ */
 export function pendingGuides(video: FinalVideoDto, { sourceLimit, sharedLimit }: Limits, seen: readonly GuideKey[]): GuideKey[] {
-  const { source, others } = readOverlaps(video);
   const keys: GuideKey[] = [];
-  if (source !== null && overLimit(source, sourceLimit) && !seen.includes("overlap-source")) keys.push("overlap-source");
-  if (others.some((o) => overLimit(o.seconds, sharedLimit)) && !seen.includes("overlap-videos")) keys.push("overlap-videos");
+  const want = (k: GuideKey) => !seen.includes(k) && keys.push(k);
+  if (video.missing) {
+    want("missing-file");
+    want("missing-file-feedback");
+    return keys;
+  }
+  const { source, others } = readOverlaps(video);
+  const sourceOver = source !== null && overLimit(source, sourceLimit);
+  const othersOver = others.some((o) => overLimit(o.seconds, sharedLimit));
+  if (sourceOver) want("overlap-source");
+  if (othersOver) want("overlap-videos");
+  if (sourceOver || othersOver) want("overlap-feedback");
   return keys;
+}
+
+/** Cuộn tới form phản hồi của video đang xem và đặt focus vào sao đầu tiên. */
+function focusFeedback() {
+  requestAnimationFrame(() => {
+    const form = document.querySelector<HTMLElement>('[data-guide="video-feedback"]');
+    form?.scrollIntoView({ block: "center", behavior: "smooth" });
+    form?.querySelector<HTMLElement>('[role="radio"], button')?.focus({ preventScroll: true });
+  });
 }
 
 /** Mức tối đa (giây) từ tham số của run; 0 / thiếu = không giới hạn. */

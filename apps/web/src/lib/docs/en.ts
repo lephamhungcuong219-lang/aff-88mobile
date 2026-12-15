@@ -115,6 +115,10 @@ export const docsEn: DocPage[] = [
                 text: "Paste a complete public Douyin video URL into the field on Home and press Enter.",
                 shot: "Screenshot: pasting a link on Home",
               },
+              {
+                title: "Take the welcome tour",
+                text: "The first time you open the home page, Acme walks you through each part: the link box, process settings (number of videos, length, voice-over, advanced), Acme’s keys or yours, and how you’re charged. Skip it any time; replay it with \"Replay the tour\" next to Process settings.",
+              },
               { title: "Wait for your run", text: "Follow each step as it runs. You're only charged when a run finishes successfully — failed runs are free." },
               {
                 title: "Download your videos",
@@ -646,11 +650,29 @@ export const docsEn: DocPage[] = [
         blocks: [
           {
             kind: "p",
-            text: "The first time your account meets each kind of warning above, Acme shows a guided popover pointing at the red mark, explaining which limit the video breaks and by how many seconds. While the guide is open the whole page is locked: you cannot close it with Esc, cannot click outside it and cannot do anything else until you press \"Next\" or \"I understand\".",
+            text: "The first time your account meets each kind of warning above, Acme shows a guided popover pointing at the red mark, explaining which limit the video breaks and by how many seconds. While the guide is open the whole page is locked: you cannot close it with Esc, cannot click outside it and cannot do anything else until you press the step's button (\"Next\", \"I understand\", \"Later\" or \"Send feedback\").",
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/overlap-first.png",
+            alt: "Required guide pointing at the red seconds on the Videos page",
+            caption: "Step 1 of the guide (Vietnamese interface): the seconds over the limit are highlighted, the rest of the page is locked.",
+            marks: ["Required guide: Esc and clicking outside do not close it.", "Red seconds: the passage kept from the original video is longer than your limit.", "The step's button: pressing it confirms you have read and understood that step."],
           },
           {
             kind: "p",
-            text: "By pressing \"Next\" or \"I understand\", you confirm that you have received the warning, read all of it, and understood which video breaks which limit and the risk of posting it. Acme records this confirmation on your account and never shows that guide again, on any device.",
+            text: "The last step of the guide points at the \"Something wrong with this video?\" line so you can send feedback about the warning, for example when the limit seems wrong. It has two buttons: \"Send feedback\" opens the form right away, \"Later\" closes the guide. Either one confirms that you received every warning in the guide. Sending feedback does not remove the red marks, does not change your limits and does not shift responsibility for posting to Acme.",
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/overlap-feedback-step.png",
+            alt: "Last step of the guide pointing at the feedback line",
+            caption: "New last step: points at where you send feedback about the overlap warning.",
+            marks: ["The red-bordered \"Something wrong with this video?\" line, under every video over a limit.", "\"Later\": closes the guide and still counts as confirming the warning.", "\"Send feedback\": opens the form with \"The overlap limit seems wrong\" picked."],
+          },
+          {
+            kind: "p",
+            text: "By pressing any step's button (\"Next\", \"I understand\", \"Later\" or \"Send feedback\"), you confirm that you have received the warning, read all of it, and understood which video breaks which limit and the risk of posting it. Acme records this confirmation on your account and never shows that guide again, on any device.",
           },
           {
             kind: "p",
@@ -674,8 +696,93 @@ export const docsEn: DocPage[] = [
             text: "Once you have confirmed a guide, Acme does not show it again for that kind of warning. From then on, violating videos are flagged only in red, on the seconds or on the overlapping video's button. That red mark is a complete warning, with the same weight as the guide you confirmed the first time.",
           },
           {
+            kind: "figure",
+            src: "/guide-shots/overlap-later.png",
+            alt: "Videos page on later runs: red marks only",
+            caption: "After that: no guide, only these four red marks (Vietnamese interface).",
+            marks: ["Red dot on the thumbnail: this video is over a limit.", "Red seconds on the \"With the original video\" line.", "Red video button on the \"With other videos\" line.", "Number of videos: videos over a limit, counted in red."],
+          },
+          {
             kind: "p",
             text: "Acme sends no email, message or reminder, does not stop you downloading and does not stop you posting a violating video. Checking each video's warnings before downloading and posting is your responsibility, on every run.",
+          },
+        ],
+      },
+      {
+        id: "feedback",
+        eyebrow: "REPORTING & FEEDBACK",
+        title: "When a run has a problem: reporting and feedback",
+        toc: "Reporting & feedback",
+        blocks: [
+          {
+            kind: "p",
+            text: "Besides overlap warnings, Acme shows a one-time guide in two situations caused on Acme's side: a run stopped by a system error, and a planned video that has no finished file. These guides are not warnings about your video's content; they only show you where to report the problem. They also lock the page until you press each step's button, and each account sees them once.",
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/run-failed-guide.png",
+            alt: "Guide pointing at the failed step of a run",
+            caption: "System error, step 1 (Vietnamese interface): points at the failed step in the workflow.",
+            marks: ["The failed step (red border, with the error code).", "One-time guide: reminds you that you can report the problem to Acme."],
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/run-failed-cta.png",
+            alt: "Step 2 pointing at the report button in the banner",
+            caption: "Step 2: the \"Report this to us\" button always stays in the error banner, also after the guide closes.",
+            marks: ["Report button in the banner (also a link in the step's error box).", "\"Send feedback\" opens the form; \"Later\" only closes the guide."],
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/run-failed-form.png",
+            alt: "Run error report form",
+            caption: "Report form: the failed step and error code are attached automatically.",
+            marks: ["No need to copy the failed step or the error code.", "Pre-picked option; you can unpick it.", "Let Acme contact you: only if you tick it."],
+          },
+          {
+            kind: "p",
+            text: "Errors caused by your own key, link or settings (for example your key being refused when running on your own keys) have no guide: the error message already says how to fix it, and the report button is still there as a secondary button.",
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/missing-guide.png",
+            alt: "Guide pointing at a video with no file",
+            caption: "Missing file, step 1 (Vietnamese interface): the page jumps to the missing video and the guide explains why.",
+            marks: ["One-time guide: this is a problem on Acme's side and has been logged.", "The missing video shows a \"?\" in the list."],
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/missing-banner.png",
+            alt: "Banner about a missing video file on the Videos page",
+            caption: "Missing final file: a banner at the top warns you, and the missing video shows a \"?\".",
+            marks: ["How many videos have no file; the incident is logged automatically.", "Takes you to the missing video and its feedback form.", "A missing video cannot be watched or downloaded."],
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/success-rating.png",
+            alt: "Rating card after watching a successful run's video",
+            caption: "Successful run without warnings: the rating card only appears after you watch or download a video.",
+            marks: ["One tap to rate; for 1–3 stars Acme asks what was not right.", "\"Later\": not asked again for this run."],
+          },
+          {
+            kind: "table",
+            cols: 2,
+            rows: [
+              ["Sent with your feedback", "Never sent with it"],
+              ["Run number, video number, failed step, error code, run status, key type (Acme's / yours), where you opened the form", "Video content, voice-over, API keys, passwords or any payment details"],
+            ],
+          },
+          {
+            kind: "figure",
+            src: "/guide-shots/feedback-reply.png",
+            alt: "Sent feedback with Acme's status and reply",
+            caption: "Once handled, Acme can leave a note right under your feedback.",
+            marks: ["Status: seen / resolved by Acme.", "Acme's reply to you."],
+          },
+          {
+            kind: "note",
+            title: "Feedback is not a complaint or a claim",
+            text: "Sending feedback, ratings or reports is voluntary. Acme reads all feedback and may reply right under it, but does not promise a reply time or a particular outcome. Failed runs are not charged, as set out in Credits & pricing; any other refund is at Acme's discretion. Sending feedback does not change your responsibility for the videos you download and post, and does not replace checking every video yourself before posting.",
           },
         ],
       },
@@ -718,7 +825,7 @@ export const docsEn: DocPage[] = [
           {
             kind: "steps",
             items: [
-              { title: "Open the run's Videos page", text: "Check every video, not just the first. Each video has its own warnings." },
+              { title: "Open the run's Videos page", text: "Check every video, not just the first. Each video has its own warnings. A video with a \"?\" has no file: only post videos you were able to watch." },
               { title: "Check \"Longest overlap\"", text: "Do not post a video with red seconds on the \"With the original video\" line or a red video button on the \"With other videos\" line." },
               { title: "Check the AI-written voice-over", text: "Compare figures, prices and product names with the real information before posting." },
               { title: "Read the platform's rules", text: "Learn and follow the rules on unoriginal content, reposting and copyright of the platform you post to. These rules can change at any time without notice to Acme." },

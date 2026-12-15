@@ -47,7 +47,12 @@ Mở http://localhost:3012/runs/101/videos. Các run có sẵn:
 | 104 | Không vi phạm |
 | 105 | Lỗi ở bước 6 (Nấu các cảnh) |
 | 106 | Đang chạy |
-| 107 | Video 2 có trong báo cáo nhưng không có file (dấu chấm hỏi, form phản hồi mở sẵn) |
+| 107 | Video 2 có trong báo cáo nhưng không có file (banner, hướng dẫn 2 bước, form phản hồi mở sẵn, sự cố tự ghi) |
+| 108 | Lỗi do người dùng (key Gemini của họ bị từ chối): không có hướng dẫn mời báo lỗi |
+
+Server demo có sẵn vài phản hồi mẫu cho trang admin: http://localhost:3012/acmeemca/kratos#ux (Trải nghiệm người
+dùng) và `#feedback` (hộp thư Phản hồi). Run 105 là run lỗi do hệ thống (hướng dẫn báo lỗi 2 bước), run 104 hiện thẻ
+chấm sao sau khi bấm phát video.
 
 Đăng nhập OTP: số `0912345678`, mã `123456`.
 
@@ -59,9 +64,10 @@ Mở http://localhost:3012/runs/101/videos. Các run có sẵn:
 | `runs.spec.ts` | Tạo lần chạy (link sai, link đúng, lần chạy đầu phải đồng ý miễn trừ, chưa đăng nhập); Lịch sử và lọc; huỷ; chạy tiếp; xem video |
 | `results.spec.ts` | Chuyển video; nút video trùng; cảnh báo chỉ bằng màu đỏ; tab Cài đặt đã dùng; dọn; xoá |
 | `guide-tour.spec.ts` | Hướng dẫn bắt buộc: chặn trang; đóng trình duyệt / tab rồi mở lại; tự chuyển tới video vi phạm; run khác cùng cảnh báo; server lỗi khi lưu |
+| `feedback-cta.spec.ts` | Phản hồi theo kịch bản: run lỗi hệ thống (hướng dẫn node lỗi → nút báo lỗi, form tự điền bước / mã lỗi, Để sau); run lỗi người dùng (không hướng dẫn); chấm sao nhanh (chỉ sau khi xem, 5 sao một chạm, 1–3 sao hỏi thêm, Để sau); vượt ngưỡng trùng (bước cuối mở form); thiếu file (banner, tự chuyển video, sự cố tự ghi); Acme trả lời; admin (link Trải nghiệm người dùng, playbook 5 kịch bản, lọc hộp thư, trả lời, xử lý sự cố) |
 | `feedback.spec.ts` | Video không có file: dấu chấm hỏi, không cảnh báo chữ, không tải được; form phản hồi (sao, vấn đề, lời nhắn, liên hệ, bàn phím); chặn gửi trống / quá dài; server lỗi; video có file mở form từ một dòng |
 | `billing.spec.ts` | Số dư và giao dịch; nạp tiền (dưới mức tối thiểu, nhận tiền, hết hạn); mua gói lưu trữ; không đủ credit |
 | `profile-docs.spec.ts` | Thêm / xoá key API; trang Miễn trừ trách nhiệm |
 
-Chưa có test: trang admin (`/acmeemca/kratos`), đăng nhập Google, nạp qua MoMo, sửa cài đặt xử lý trong panel.
+Chưa có test: phần còn lại của trang admin (`/acmeemca/kratos`, ngoài Phản hồi / Trải nghiệm người dùng), đăng nhập Google, nạp qua MoMo, sửa cài đặt xử lý trong panel.
 Test này kiểm tra web; phần `apps/api` (lưu `guides_seen`, trừ tiền thật...) cần test riêng với DB.
