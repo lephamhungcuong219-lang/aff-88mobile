@@ -230,3 +230,6 @@ cython_debug/
 
 # test API (apps/api: pnpm test)
 dist-test/
+
+# Chứng chỉ gốc Caddy xuất ra để Windows tin https://localhost (riêng từng máy)
+caddy-local-root.crt

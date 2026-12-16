@@ -287,8 +287,10 @@ export interface RunBillingDto {
 }
 
 export interface AuthConfigDto {
-  /** Đăng nhập Google thật chưa có: staging dùng đăng nhập dev bằng email. */
+  /** Staging: đăng nhập dev bằng email (thử khi chưa cấu hình Google). */
   devLogin: boolean;
+  /** Đăng nhập Google đã cấu hình (GOOGLE_CLIENT_ID / SECRET): nút Google đi thẳng /api/auth/google/start. */
+  google: boolean;
   /** OTP không gửi SMS thật: server trả mã trong phản hồi. */
   otpDev: boolean;
 }

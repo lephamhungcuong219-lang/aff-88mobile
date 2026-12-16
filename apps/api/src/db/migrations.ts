@@ -412,4 +412,8 @@ export const MIGRATIONS: string[] = [
   order by context->>'awemeId', created_at;
   update runs set aweme_id = context->>'awemeId' where context->>'awemeId' ~ '^[A-Za-z0-9_-]+$';
   `,
+  // 19: đăng nhập Google. google_sub: mã tài khoản Google (claim "sub"), không đổi khi người dùng đổi email.
+  `
+  alter table users add column google_sub text unique;
+  `,
 ];

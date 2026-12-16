@@ -91,6 +91,8 @@ export interface Res<T = any> {
 /** fetch có giữ cookie (một trình duyệt). */
 export class Client {
   private readonly cookies = new Map<string, string>();
+  /** "manual": không tự đi theo chuyển hướng (đọc Location của 302). */
+  redirect: "follow" | "manual" = "follow";
   constructor(
     readonly base: string,
     readonly headers: Record<string, string> = {},
@@ -106,6 +108,7 @@ export class Client {
         ...headers,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+      redirect: this.redirect,
     });
     for (const line of res.headers.getSetCookie()) {
       const [pair] = line.split(";");

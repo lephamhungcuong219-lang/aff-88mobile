@@ -48,7 +48,10 @@ import { jobPaths, paramEnv, scriptCommand } from "./step-commands.js";
 
 /** Ghi tiến độ / dòng log mới nhất vào DB tối đa mỗi chừng này (DB ở xa, mỗi lệnh ~vài trăm ms). */
 const PERSIST_EVERY_MS = 2000;
-/** Khoá advisory của Postgres: chỉ một server giữ hàng đợi (chạy run) một lúc. */
+/**
+ * Khoá advisory của Postgres: chỉ một server giữ hàng đợi (chạy run) một lúc. Khoá gồm hai số: số cố định này và
+ * hashtext(schema), nên mỗi schema (media, media_local, perf, schema test...) có hàng đợi riêng trên cùng một database.
+ */
 const QUEUE_LOCK_KEY = 72_610_001;
 /** Nhịp xem hàng đợi trong DB (run mới tạo thì được gọi ngay, nhịp này chỉ là dự phòng). */
 const POLL_MS = 5000;
@@ -152,7 +155,7 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     let conn: ReservedSql | null = null;
     try {
       conn = await this.db.sql.reserve();
-      const [row] = await conn<{ ok: boolean }[]>`select pg_try_advisory_lock(${QUEUE_LOCK_KEY}) as ok`;
+      const [row] = await conn<{ ok: boolean }[]>`select pg_try_advisory_lock(${QUEUE_LOCK_KEY}::int, hashtext(${this.config.db.schema})) as ok`;
       if (!row?.ok) {
         conn.release();
         return false;
@@ -277,7 +280,7 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
       ]);
     }
     if (this.lockConn) {
-      await this.lockConn`select pg_advisory_unlock(${QUEUE_LOCK_KEY})`.catch(() => undefined);
+      await this.lockConn`select pg_advisory_unlock(${QUEUE_LOCK_KEY}::int, hashtext(${this.config.db.schema}))`.catch(() => undefined);
       this.lockConn.release();
       this.lockConn = null;
     }

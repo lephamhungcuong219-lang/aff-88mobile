@@ -1,14 +1,20 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Req, Res, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, HttpCode, Inject, Logger, Param, Patch, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
 import type { Request, Response } from "express";
 import type { AuthConfigDto, MeDto } from "@media/shared";
 import { BillingService } from "../billing/billing.service.js";
-import { obj } from "../common/http.js";
+import { clearCookie, obj, readCookie, setCookie } from "../common/http.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { CurrentUser, UserGuard } from "./auth.guard.js";
 import { AuthService, type AuthedUser } from "./auth.service.js";
+import {
+  authorizeUrl, decodeState, encodeState, exchangeCode, GoogleLoginError, newState,
+  OAUTH_COOKIE, OAUTH_COOKIE_PATH, OAUTH_TTL_S, sameState,
+} from "./google-oauth.js";
 
 @Controller("api")
 export class AuthController {
+  private readonly logger = new Logger(AuthController.name);
+
   constructor(
     @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly auth: AuthService,
@@ -17,7 +23,43 @@ export class AuthController {
 
   @Get("auth/config")
   authConfig(): AuthConfigDto {
-    return { devLogin: this.config.stagingTools, otpDev: this.config.stagingTools };
+    return { devLogin: this.config.stagingTools, otpDev: this.config.stagingTools, google: !!this.config.auth.google };
+  }
+
+  /** Bắt đầu đăng nhập Google: chuyển trình duyệt sang trang chọn tài khoản của Google. */
+  @Get("auth/google/start")
+  googleStart(@Query("mode") mode: unknown, @Query("next") next: unknown, @Res() res: Response) {
+    const google = this.config.auth.google;
+    if (!google) return res.redirect(302, "/signin/google?error=unavailable");
+    const s = newState(mode, next);
+    setCookie(res, OAUTH_COOKIE, encodeState(s), { maxAgeS: OAUTH_TTL_S, secure: this.config.auth.cookieSecure, path: OAUTH_COOKIE_PATH });
+    return res.redirect(302, authorizeUrl(google, s));
+  }
+
+  /** Google quay về: kiểm tra state, đổi code lấy hồ sơ, tạo phiên rồi về trang trước đó. Lỗi: về /signin/google?error=. */
+  @Get("auth/google/callback")
+  async googleCallback(@Query() q: Record<string, unknown>, @Req() req: Request, @Res() res: Response) {
+    const google = this.config.auth.google;
+    const s = decodeState(readCookie(req, OAUTH_COOKIE));
+    clearCookie(res, OAUTH_COOKIE, OAUTH_COOKIE_PATH);
+    const fail = (code: string) =>
+      res.redirect(302, `/signin/google?mode=${s?.mode ?? "signin"}&error=${code}`);
+    if (!google) return fail("unavailable");
+    // người dùng bấm Huỷ ở Google
+    if (typeof q.error === "string") return fail("denied");
+    if (!s || !sameState(s.state, q.state) || typeof q.code !== "string") return fail("state");
+    try {
+      const profile = await exchangeCode(google, q.code, s.verifier);
+      await this.auth.googleLogin(profile, req, res);
+      return res.redirect(302, s.next);
+    } catch (err) {
+      if (err instanceof GoogleLoginError) {
+        this.logger.warn(`Đăng nhập Google không thành công (${err.code}): ${err.message}`);
+        return fail(err.code);
+      }
+      this.logger.error(`Đăng nhập Google lỗi: ${(err as Error).message}`);
+      return fail("failed");
+    }
   }
 
   @Post("auth/otp/start")

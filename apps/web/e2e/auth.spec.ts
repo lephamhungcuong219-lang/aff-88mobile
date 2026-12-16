@@ -4,7 +4,7 @@ import { expect, test } from "./support.ts";
 /** Đăng ký / đăng nhập bằng số điện thoại (OTP) và đăng xuất. */
 test.describe("Tài khoản", () => {
   test.describe("chưa đăng nhập", () => {
-    test.use({ fake: { signedIn: false } });
+    test.use({ fake: { signedIn: false, google: true } });
 
     test("đăng ký: phải tick đồng ý điều khoản trước khi chọn cách đăng ký", async ({ page }) => {
       await page.goto("/signup");
@@ -19,6 +19,20 @@ test.describe("Tài khoản", () => {
       await page.getByText("Tôi đồng ý với Điều khoản dịch vụ").click();
       await page.getByRole("button", { name: "Tiếp tục với số điện thoại" }).click();
       await expect(page).toHaveURL(/\/signup\/phone/);
+    });
+
+    test("Google: đã cấu hình thì chuyển thẳng sang /api/auth/google/start", async ({ page }) => {
+      await page.route("**/api/auth/google/start**", (route) => route.fulfill({ status: 200, body: "google" }));
+      await page.goto("/signin");
+      await page.getByRole("button", { name: "Tiếp tục với Google" }).click();
+      await expect(page).toHaveURL(/\/api\/auth\/google\/start\?mode=signin$/);
+    });
+
+    test("Google: lỗi từ server hiện lý do và nút thử lại", async ({ page }) => {
+      await page.goto("/signin/google?mode=signin&error=denied");
+      await expect(page.locator(".callout--danger[role=alert]")).toContainText("Bạn đã huỷ đăng nhập Google");
+      await expect(page.getByRole("button", { name: "Thử lại với Google" })).toBeVisible();
+      await expect(page).toHaveURL(/error=denied/);
     });
 
     test("số điện thoại sai định dạng thì báo lỗi, không gửi mã", async ({ page, api }) => {

@@ -404,26 +404,35 @@ export function SignedOutPage() {
 }
 
 /**
- * "Tiếp tục với Google": chưa có Google OAuth (chưa làm GCP). Ở staging, đăng nhập bằng email để thử
- * (mỗi email một tài khoản).
+ * "Tiếp tục với Google": khi server đã cấu hình Google OAuth thì chuyển thẳng sang /api/auth/google/start
+ * (server làm cả luồng và quay về trang chủ). Lỗi quay về đây với ?error=. Staging chưa cấu hình Google thì
+ * đăng nhập bằng email để thử (mỗi email một tài khoản).
  */
 export function GooglePage() {
   const t = useT();
   const router = useRouter();
   const search = useSearchParams();
   const mode: Mode = search.get("mode") === "signin" ? "signin" : "signup";
-  const [devLogin, setDevLogin] = useState<boolean | null>(null);
+  const googleError = search.get("error");
+  const [config, setConfig] = useState<{ devLogin: boolean; google: boolean } | null>(null);
+  const devLogin = config ? config.devLogin && !config.google : null;
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   useLeaveIfSignedIn();
+  const startGoogle = () => window.location.assign(`/api/auth/google/start?mode=${mode}`);
 
   useEffect(() => {
     api
       .authConfig()
-      .then((c) => setDevLogin(c.devLogin))
-      .catch(() => setDevLogin(false));
+      .then((c) => {
+        setConfig({ devLogin: c.devLogin, google: !!c.google });
+        if (c.google && !googleError) startGoogle();
+      })
+      .catch(() => setConfig({ devLogin: false, google: false }));
+    // chỉ chạy một lần khi mở trang
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const submit = async (e: React.FormEvent) => {
@@ -446,8 +455,27 @@ export function GooglePage() {
       </Link>
       <div>
         <h1 className="auth-card__title auth-card__title--22">{t.auth.google}</h1>
-        <p className="auth-card__sub">{devLogin === false ? t.auth.googleUnavailable : t.auth.devLoginBody}</p>
+        <p className="auth-card__sub">
+          {config?.google
+            ? googleError
+              ? ""
+              : t.auth.googleRedirecting
+            : devLogin === false
+              ? t.auth.googleUnavailable
+              : t.auth.devLoginBody}
+        </p>
       </div>
+      {googleError && (
+        <div className="callout callout--danger" role="alert">
+          <span>{t.auth.googleErrors[googleError] ?? t.auth.googleErrors.failed}</span>
+        </div>
+      )}
+      {config?.google && googleError && (
+        <button type="button" className="provider" onClick={startGoogle}>
+          <GoogleIcon />
+          {t.auth.googleRetry}
+        </button>
+      )}
       {devLogin && (
         <form onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
           <div className="field">

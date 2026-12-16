@@ -73,7 +73,7 @@ describe("xếp lịch theo task: suất CPU xoay vòng theo người, bước A
     // tải video (không chiếm CPU) chạy song song cả 4 run
     const downloads = ev.filter((e) => e.step === "download_media" && e.kind === "start");
     assert.equal(downloads.length, 4);
-    // nhả khoá hàng đợi (advisory lock dùng chung cả database) cho test sau
+    // nhả khoá hàng đợi (advisory lock theo schema; nhả cho gọn) cho test sau
     await worker.close();
   });
 

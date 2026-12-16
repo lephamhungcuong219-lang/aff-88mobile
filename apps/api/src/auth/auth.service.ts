@@ -18,6 +18,7 @@ import { clearCookie, clientIp, readCookie, setCookie } from "../common/http.js"
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { ADMIN_COOKIE, AdminSessions } from "../admin/admin.guard.js";
 import { DbService } from "../db/db.service.js";
+import { GoogleLoginError } from "./google-oauth.js";
 
 export const SESSION_COOKIE = "acme_sid";
 const OTP_TTL_MS = 5 * 60_000;
@@ -43,6 +44,8 @@ export interface UserRow {
   internal: boolean;
   /** Lần đầu không đủ credit miễn phí cho thêm một video. */
   free_exhausted_at: Date | null;
+  /** Mã tài khoản Google (claim "sub") đã liên kết; null: chưa đăng nhập Google lần nào. */
+  google_sub: string | null;
   created_at: Date;
   last_seen_at: Date | null;
 }
@@ -79,7 +82,7 @@ export function normalizeVnPhone(raw: string): string | null {
 /**
  * Đăng nhập bằng phiên lưu DB (cookie httpOnly `acme_sid`, chỉ lưu hash của token).
  * - Số điện thoại + OTP: staging chưa có nhà cung cấp SMS, mã được trả trong phản hồi (STAGING_TOOLS=1).
- * - Google: chưa có OAuth (chưa làm GCP); staging dùng đăng nhập dev bằng email thay thế.
+ * - Google: OAuth code + PKCE (google-oauth.ts) khi có GOOGLE_CLIENT_ID / SECRET; staging còn đăng nhập dev bằng email.
  */
 @Injectable()
 export class AuthService {
@@ -211,8 +214,32 @@ export class AuthService {
     return user;
   }
 
+  // ----- Google -----
+
+  /**
+   * Đăng nhập bằng tài khoản Google đã xác minh: tìm theo google_sub, rồi theo email (liên kết tài khoản có sẵn cùng
+   * email, ví dụ tài khoản tạo bằng đăng nhập dev ở staging), không có thì tạo mới kèm ví.
+   */
+  async googleLogin(profile: { sub: string; email: string; name: string }, req: Request, res: Response): Promise<UserRow> {
+    const email = profile.email.trim().toLowerCase();
+    let [user] = await this.sql<UserRow[]>`select * from users where google_sub = ${profile.sub}`;
+    if (!user) {
+      [user] = await this.sql<UserRow[]>`
+        update users set google_sub = ${profile.sub} where email = ${email} and google_sub is null returning *`;
+    }
+    if (!user) {
+      // email đã thuộc một tài khoản gắn Google khác (email được cấp lại cho người khác): không cho vào tài khoản đó
+      const [taken] = await this.sql<{ id: string }[]>`select id from users where email = ${email}`;
+      if (taken) throw new GoogleLoginError("taken", "Email này đã gắn với một tài khoản Google khác");
+      user = await this.findOrCreate({ email, method: "google", name: profile.name.trim().slice(0, 80) || email.split("@")[0]!, googleSub: profile.sub });
+    }
+    if (user.status !== "active") throw new GoogleLoginError("locked", "Tài khoản đã bị khoá");
+    await this.createSession(Number(user.id), req, res);
+    return user;
+  }
+
   /** Tài khoản theo số điện thoại / email; tạo mới kèm ví (50.000đ credit miễn phí tuần này). */
-  private async findOrCreate(input: { phone?: string; email?: string; method: AuthMethod; name: string }): Promise<UserRow> {
+  private async findOrCreate(input: { phone?: string; email?: string; method: AuthMethod; name: string; googleSub?: string }): Promise<UserRow> {
     const [existing] = input.phone
       ? await this.sql<UserRow[]>`select * from users where phone = ${input.phone}`
       : await this.sql<UserRow[]>`select * from users where email = ${input.email!}`;
@@ -223,8 +250,8 @@ export class AuthService {
     return this.sql.begin(async (raw) => {
       const tx = raw as unknown as TransactionSql<Record<string, never>>;
       const [user] = await tx<UserRow[]>`
-        insert into users (name, email, phone, auth_method)
-        values (${input.name}, ${input.email ?? null}, ${input.phone ?? null}, ${input.method}) returning *`;
+        insert into users (name, email, phone, auth_method, google_sub)
+        values (${input.name}, ${input.email ?? null}, ${input.phone ?? null}, ${input.method}, ${input.googleSub ?? null}) returning *`;
       await this.billing.createWallet(tx, Number(user!.id));
       this.logger.log(`Tài khoản mới #${user!.id} (${input.method})`);
       return user!;

@@ -14,8 +14,11 @@
 		reverse_proxy web:3000
 	}
 
+	# HSTS chỉ cho domain thật: đặt cho localhost thì trình duyệt ép HTTPS cho mọi cổng localhost suốt một năm
+	@public not host localhost
+	header @public Strict-Transport-Security "max-age=31536000"
+
 	header {
-		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
 		Referrer-Policy strict-origin-when-cross-origin
 		-Server

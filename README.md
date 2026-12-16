@@ -27,20 +27,32 @@ Dữ liệu nằm ở hai nơi:
 
 ## Chạy local
 
-### Cách nhanh: một lệnh Docker
+### Giống production: một lệnh Docker
 
-Chỉ cần Docker. Dựng `api` + `web` giống hệt bản trên VPS, không có Caddy:
+Chỉ cần Docker. Dựng đúng các container của production (`api`, `web`, Caddy với HTTPS), cùng image, cùng cookie
+HTTPS, cùng giới hạn request; chỉ khác domain (`localhost`), schema database và các công cụ `STAGING_TOOLS`.
 
 ```bash
-cp .env.example .env            # điền APP_SECRET, DATABASE_URL; giữ STAGING_TOOLS=1; thêm COOKIE_SECURE=0
-docker compose up -d --build    # .env KHÔNG có COMPOSE_PROFILES=proxy
+cp .env.example .env            # điền APP_SECRET, DATABASE_URL; dùng khối "Local giống production"
+docker compose up -d --build --remove-orphans
 ```
 
-Mở http://localhost:3000 (API ở http://localhost:4000/api). Xem log: `docker compose logs -f api`.
-Tắt: `docker compose down`. File video nằm ở `./media` như khi chạy trên VPS.
+Mở https://localhost. Log: `docker compose logs -f api`. Tắt: `docker compose down`. Video nằm ở `./media`.
 
-- `COOKIE_SECURE=0`: compose mặc định bật cookie chỉ gửi qua HTTPS; chạy `http://localhost` thì tắt đi để đăng nhập ổn định.
+- `DB_SCHEMA=media_local`: **bắt buộc** khi dùng chung database Supabase với production. Schema riêng có dữ liệu riêng và
+  hàng đợi riêng; để mặc định (`media`) thì local đọc ghi vào dữ liệu thật của người dùng.
+- Key Acme (Gemini, Apify) không có sẵn trong schema mới: nhập ở `https://localhost/acmeemca/kratos`, hoặc dùng key riêng
+  ở trang Profile.
+- `STAGING_TOOLS=1` vẫn bật ở local: đăng nhập bằng email, OTP hiện trên màn hình, nút giả lập thanh toán.
+- Chứng chỉ HTTPS của `localhost` do Caddy tự ký, nên trình duyệt cảnh báo lần đầu. Muốn hết cảnh báo, cho Windows tin
+  chứng chỉ gốc của Caddy (một lần, chỉ cho user hiện tại):
+  ```powershell
+  docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt caddy-local-root.crt
+  Import-Certificate -FilePath caddy-local-root.crt -CertStoreLocation Cert:\CurrentUser\Root
+  ```
 - Sửa code thì chạy lại `docker compose up -d --build` (build lại image, mất vài phút). Khi đang sửa code nhiều, dùng cách dưới.
+- Báo lỗi `port is already allocated`: cổng 80, 443, 3000 hoặc 4000 đang bị chương trình khác giữ (ví dụ `pnpm start` của
+  cách dưới). Tắt chương trình đó rồi chạy lại.
 
 ### Cách để sửa code: chạy trực tiếp
 
@@ -58,8 +70,8 @@ pnpm --dir apps/web start       # http://localhost:3001
 
 - `STAGING_TOOLS=1`: đăng nhập bằng email (thay Google), OTP hiện trên màn hình (thay SMS), có nút giả lập thanh toán.
 - Key Acme (Gemini, Apify) nhập ở `/acmeemca/kratos` (mật khẩu `ADMIN_TOKEN`); key riêng của người dùng nhập ở trang Profile.
-- Không chạy local và VPS cùng lúc trên **cùng một database**: hai server tranh nhau giữ hàng đợi, run có thể chạy trên
-  máy local và file nằm ở máy local. Dùng database hoặc schema riêng cho local (`DB_SCHEMA`), hoặc đặt `PIPELINE_WORKER=0`.
+- Cách này đọc cùng file `.env`, nên cũng dùng schema `media_local`. Không chạy cùng lúc với cách Docker ở trên
+  (trùng cổng 4000, và hai server cùng schema tranh nhau hàng đợi).
 
 ## Deploy lên VPS (Ubuntu/Debian) bằng Docker
 
@@ -88,6 +100,8 @@ cp .env.example .env && nano .env
 - `APP_HOST=<domain>`, `COMPOSE_PROFILES=proxy` (bật Caddy).
 - `DATABASE_URL` (Supabase → Connect → Session pooler), `APP_SECRET`, `ADMIN_TOKEN`, `SEPAY_WEBHOOK_APIKEY`.
 - **Để trống `STAGING_TOOLS`**: bật ở production thì ai cũng đăng nhập dev và giả lập thanh toán được.
+- Đăng nhập Google: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (xem [Đăng nhập Google](#đăng-nhập-google)). Không có
+  `STAGING_TOOLS` thì đây là cách đăng nhập duy nhất cho tới khi có nhà cung cấp SMS cho OTP.
 - Kênh cảnh báo: `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`, hoặc `ALERT_WEBHOOK_URL`.
 - `PIPELINE_CONCURRENCY`: số suất CPU, xem [Cỡ máy](#cỡ-máy-và-số-suất-cpu). Đổi được sau ở Admin → Hệ thống.
 - `APP_SECRET` phải **giống** máy đang chạy (nếu có): key API trong DB được mã hoá bằng nó; đổi thì mọi người phải nhập lại key.
@@ -125,8 +139,8 @@ Người dùng chỉ thấy run đứng yên một lúc.
 
 - Hàng đợi nằm trong database. Khởi động lại thì run đang chờ vẫn chờ. Run đang chạy khi server sập được chạy tiếp
   từ bước dở, tối đa `PIPELINE_MAX_AUTO_RESUME` (2) lần; quá số lần đó thì đánh dấu gián đoạn (không trừ tiền) và báo admin.
-- Chỉ **một** server chạy run (giữ khoá advisory trong Postgres). Server khác cùng database chỉ phục vụ API; khi server
-  đang giữ khoá tắt, server còn lại tự nhận hàng đợi.
+- Mỗi schema (`DB_SCHEMA`) chỉ có **một** server chạy run (giữ khoá advisory trong Postgres). Server khác cùng schema chỉ
+  phục vụ API; khi server đang giữ khoá tắt, server còn lại tự nhận hàng đợi. Schema khác (local, bài đo) có hàng đợi riêng.
 - Hàng đợi không giữ CPU cho cả run. Mỗi bước xin suất của tài nguyên nó cần rồi trả ngay khi xong:
   - bước CPU (cắt cảnh, nén, dò caption, ghép video, ghép thoại) dùng **suất CPU** = `PIPELINE_CONCURRENCY`;
   - bước chờ mạng dùng suất riêng, không chiếm CPU: Gemini (`GEMINI_CONCURRENCY`), Apify (`APIFY_CONCURRENCY`),
@@ -149,6 +163,24 @@ Người dùng chỉ thấy run đứng yên một lúc.
 - Mỗi task được chia `số nhân ÷ số suất CPU` luồng ffmpeg (`FFMPEG_THREADS` để đặt cố định).
 
 Đổi máy, đổi gói hay sửa pipeline có thể ảnh hưởng tốc độ thì chạy lại bài đo chuẩn trước khi mở cho người dùng.
+
+### Đăng nhập Google
+
+Luồng OAuth 2.0 authorization code + PKCE làm ở server (`apps/api/src/auth/google-oauth.ts`): nút "Tiếp tục với Google"
+→ `/api/auth/google/start` → Google → `/api/auth/google/callback` → tạo phiên → về trang trước. Tài khoản gắn theo mã
+Google (`users.google_sub`); lần đầu, tài khoản có sẵn cùng email (đã xác minh) được liên kết thay vì tạo mới.
+
+Cài đặt một lần trên [Google Cloud Console](https://console.cloud.google.com/):
+
+1. Tạo project, vào **APIs & Services → OAuth consent screen**: loại **External**, tên app, email hỗ trợ, logo, link
+   trang chủ, Điều khoản và Chính sách quyền riêng tư, domain `<APP_HOST>`. Scope chỉ cần `openid`, `email`, `profile`
+   (không phải qua thẩm định bảo mật). Bấm **Publish app** để ai cũng đăng nhập được (để "Testing" thì chỉ các email
+   test được thêm vào mới vào được).
+2. **Credentials → Create credentials → OAuth client ID**, loại **Web application**:
+   - Authorized JavaScript origins: `https://<APP_HOST>` (local: `https://localhost`)
+   - Authorized redirect URIs: `https://<APP_HOST>/api/auth/google/callback` (local: `https://localhost/api/auth/google/callback`)
+3. Chép Client ID và Client secret vào `.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`), rồi
+   `docker compose up -d --force-recreate api`. `PUBLIC_URL` mặc định là `https://<APP_HOST>`.
 
 ### Theo dõi lỗi
 

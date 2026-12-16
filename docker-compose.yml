@@ -98,7 +98,7 @@ services:
       N8N_PORT: "5678"
 
       # Security
-      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:-}
       N8N_SECURE_COOKIE: ${N8N_SECURE_COOKIE:-false}
       N8N_PROXY_HOPS: ${N8N_PROXY_HOPS:-0}
       N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
@@ -130,11 +130,11 @@ services:
 
       # External PostgreSQL (Supabase)
       DB_TYPE: postgresdb
-      DB_POSTGRESDB_HOST: ${SUPABASE_DB_HOST}
+      DB_POSTGRESDB_HOST: ${SUPABASE_DB_HOST:-}
       DB_POSTGRESDB_PORT: ${SUPABASE_DB_PORT:-5432}
       DB_POSTGRESDB_DATABASE: ${SUPABASE_DB_NAME:-postgres}
-      DB_POSTGRESDB_USER: ${SUPABASE_DB_USER}
-      DB_POSTGRESDB_PASSWORD: ${SUPABASE_DB_PASSWORD}
+      DB_POSTGRESDB_USER: ${SUPABASE_DB_USER:-}
+      DB_POSTGRESDB_PASSWORD: ${SUPABASE_DB_PASSWORD:-}
       DB_POSTGRESDB_SCHEMA: n8n
 
       # Connection pool: mặc định của n8n (2 kết nối, timeout 20s, đóng kết nối rảnh sau 30s)

@@ -47,6 +47,8 @@ type Json = Record<string, unknown>;
 export interface FakeOptions {
   /** Đã đăng nhập sẵn (mặc định có). */
   signedIn?: boolean;
+  /** Server đã cấu hình đăng nhập Google (mặc định không). */
+  google?: boolean;
   /** Đã đồng ý điều khoản trước lần chạy đầu (mặc định có). */
   termsAccepted?: boolean;
   /** Credit đã nạp (mặc định 100,000đ). */
@@ -82,6 +84,7 @@ type FakeIncident = { id: number; runId: number; kind: string; detail: Record<st
 
 export class FakeApi {
   signedIn: boolean;
+  google: boolean;
   termsAccepted: boolean;
   name = "Người dùng thử";
   preferredKeys: "acme" | "own" = "acme";
@@ -132,6 +135,7 @@ export class FakeApi {
 
   constructor(opts: FakeOptions = {}) {
     this.signedIn = opts.signedIn ?? true;
+    this.google = opts.google ?? false;
     this.seen = opts.welcome ? [] : [...WELCOME_GUIDES];
     this.termsAccepted = opts.termsAccepted ?? true;
     this.paid = opts.paid ?? 100_000;
@@ -351,7 +355,7 @@ export class FakeApi {
     let m: RegExpMatchArray | null;
 
     // tài khoản
-    if (pathname === "/api/auth/config") return json({ devLogin: false, otpDev: true });
+    if (pathname === "/api/auth/config") return json({ devLogin: false, otpDev: true, google: this.google });
     if (pathname === "/api/auth/otp/start" && method === "POST") {
       if (typeof b.phone !== "string" || !b.phone) return fail(400, "Số điện thoại không hợp lệ");
       return json({ phone: b.phone, resendAfterS: 60, devCode: OTP_CODE });

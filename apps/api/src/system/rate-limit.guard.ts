@@ -23,6 +23,7 @@ export const RATE_RULES: RateRule[] = [
   { name: "admin-login", match: /^POST \/api\/acmeemca\/kratos\/login$/, limit: 10, windowMs: 15 * MINUTE },
   { name: "otp-start", match: /^POST \/api\/auth\/otp\/start$/, limit: 5, windowMs: 10 * MINUTE },
   { name: "auth", match: /^POST \/api\/auth\/(otp\/verify|dev)$/, limit: 20, windowMs: 10 * MINUTE },
+  { name: "google", match: /^GET \/api\/auth\/google\/(start|callback)/, limit: 30, windowMs: 10 * MINUTE },
   { name: "run-create", match: /^POST \/api\/runs(\/\d+\/(resume|rerun))?$/, limit: 20, windowMs: 10 * MINUTE },
   { name: "topup", match: /^POST \/api\/billing\/(topups|storage-pack)/, limit: 20, windowMs: 10 * MINUTE },
   { name: "feedback", match: /^POST \/api\/runs\/\d+\/feedback$/, limit: 30, windowMs: 10 * MINUTE },

@@ -73,6 +73,8 @@ export interface AppConfig {
   auth: {
     cookieSecure: boolean;
     sessionDays: number;
+    /** Đăng nhập Google (OAuth code + PKCE). null: chưa cấu hình GOOGLE_CLIENT_ID / SECRET hoặc địa chỉ công khai. */
+    google: GoogleOAuthConfig | null;
   };
   /** Tự xoá video hết hạn lưu và đóng đơn nạp quá hạn (mỗi giờ). */
   retentionSweep: boolean;
@@ -138,6 +140,36 @@ function defaultPython(root: string): string {
   return "python";
 }
 
+export interface GoogleOAuthConfig {
+  clientId: string;
+  clientSecret: string;
+  /** <PUBLIC_URL>/api/auth/google/callback: phải khai báo đúng chuỗi này trong Google Cloud Console. */
+  redirectUri: string;
+  authUrl: string;
+  tokenUrl: string;
+}
+
+/** Địa chỉ công khai của web: PUBLIC_URL, không thì https://APP_HOST. */
+function publicUrl(env: NodeJS.ProcessEnv): string | null {
+  const raw = env.PUBLIC_URL?.trim() || (env.APP_HOST?.trim() ? `https://${env.APP_HOST.trim()}` : "");
+  return raw ? raw.replace(/\/+$/, "") : null;
+}
+
+function googleConfig(env: NodeJS.ProcessEnv): GoogleOAuthConfig | null {
+  const clientId = env.GOOGLE_CLIENT_ID?.trim();
+  const clientSecret = env.GOOGLE_CLIENT_SECRET?.trim();
+  const base = publicUrl(env);
+  if (!clientId || !clientSecret || !base) return null;
+  return {
+    clientId,
+    clientSecret,
+    redirectUri: `${base}/api/auth/google/callback`,
+    // đổi được chỉ để test dựng máy chủ Google giả
+    authUrl: env.GOOGLE_AUTH_URL?.trim() || "https://accounts.google.com/o/oauth2/v2/auth",
+    tokenUrl: env.GOOGLE_TOKEN_URL?.trim() || "https://oauth2.googleapis.com/token",
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const repoRoot = path.resolve(env.REPO_ROOT ?? DEFAULT_REPO_ROOT);
   const postProcessRoot = path.resolve(env.POST_PROCESS_ROOT ?? repoRoot);
@@ -192,6 +224,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     auth: {
       cookieSecure: flag(env.COOKIE_SECURE),
       sessionDays: int(env.SESSION_DAYS, 30),
+      google: googleConfig(env),
     },
     retentionSweep: flag(env.RETENTION_SWEEP),
     payments: {

@@ -70,5 +70,5 @@ chấm sao sau khi bấm phát video.
 | `billing.spec.ts` | Số dư và giao dịch; nạp tiền (dưới mức tối thiểu, nhận tiền, hết hạn); mua gói lưu trữ; không đủ credit |
 | `profile-docs.spec.ts` | Thêm / xoá key API; trang Miễn trừ trách nhiệm |
 
-Chưa có test: phần còn lại của trang admin (`/acmeemca/kratos`, ngoài Phản hồi / Trải nghiệm người dùng), đăng nhập Google, nạp qua MoMo, sửa cài đặt xử lý trong panel.
+Chưa có test: phần còn lại của trang admin (`/acmeemca/kratos`, ngoài Phản hồi / Trải nghiệm người dùng), luồng Google thật (chỉ có test trang chuyển hướng và trang lỗi; luồng OAuth có test ở apps/api), nạp qua MoMo, sửa cài đặt xử lý trong panel.
 Test này kiểm tra web; phần `apps/api` (lưu `guides_seen`, trừ tiền thật...) cần test riêng với DB.
