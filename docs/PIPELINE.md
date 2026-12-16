@@ -53,10 +53,6 @@ Bước 6 không phụ thuộc bước 4-5: có thể chạy ngay sau bước 3 
 - **Tiến độ** (`split_video`, `remove_captions`, `render_videos`, `compose_videos`): dòng stderr
   `progress:<đã xong>/<tổng> <ghi chú>`, hoặc `progress:- <ghi chú>` cho giai đoạn chưa đếm được
   (`post_process/progress.py`). apps/api hiện thành thanh tiến độ trên bước; n8n bỏ qua.
-- **Lượt dùng Gemini** (các bước gọi Gemini): mỗi câu trả lời Gemini gửi về (đúng hay sai quy tắc) in một dòng stderr
-  `gemini_usage:{"model": ..., "input": N, "cached": N, "output": N, "thoughts": N}` (`post_process/gemini_usage.py`).
-  apps/api lưu vào bảng `gemini_usage` (kèm run, bước, key Acme đã dùng); chi phí = token × bảng giá ở trang admin
-  (tab Chi phí AI), phần key Acme cộng vào trần chi phí tháng. n8n bỏ qua.
 - **Mã lỗi** (các bước gọi Gemini: 5, 8, 9): mỗi lỗi là một dòng stderr dạng
   `[<script>] <MÃ>: <nội dung>`, định nghĩa trong `post_process/gemini_errors.py`. Lấy mã trong n8n:
   `{{ ($json.stderr.match(/\] (E_[A-Z_]+):/) || [])[1] }}`

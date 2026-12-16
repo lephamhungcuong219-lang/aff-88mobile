@@ -375,7 +375,7 @@ export class FakeApi {
       if (sub === "/overview") {
         return json({
           counts: { users: 1, runs: this.runs.size, active_runs: 1, feedback_new: this.feedbackStats().new, open_incidents: this.feedbackStats().openIncidents },
-          acme: { costThisMonth: { total: 120_000, gemini: 100_000, apify: 2_000, legacy: 18_000, unpriced: [] }, busy: false, acmeMonthlyCap: 2_000_000, acmeKeysPaused: false, geminiPrices: { "gemini-3.8-flash": { input: 0.75, output: 3.75, cachedInput: 0.075 } }, usdVnd: 26_000 },
+          acme: { costThisMonth: 120_000, busy: false, acmeMonthlyCap: 2_000_000, acmeKeysPaused: false },
         });
       }
       if (sub === "/feedback/stats") return json(this.feedbackStats());
@@ -415,25 +415,6 @@ export class FakeApi {
       }
       if (sub === "/system/check") return json({ problems: [] });
       if (sub === "/system/alerts/test") return json({ sent: ["telegram"], failed: [] });
-      if (sub === "/gemini-usage") {
-        const row = (calls: number, input: number, output: number, thoughts: number, costUsd: number | null) => ({ calls, input, cached: 0, output, thoughts, costUsd });
-        return json({
-          from: "2026-11-17T17:00:00.000Z",
-          days: Number(q.get("days") ?? 30),
-          usdVnd: 26_000,
-          prices: { "gemini-3.8-flash": { input: 0.75, output: 3.75, cachedInput: 0.075 } },
-          unpriced: ["gemini-3.8-flash-tts"],
-          total: { acme: row(42, 3_100_000, 210_000, 95_000, null), own: row(12, 900_000, 60_000, 20_000, 0.9525) },
-          byModel: [
-            { model: "gemini-3.8-flash", keyMode: "acme", ...row(30, 3_000_000, 150_000, 95_000, 3.16875) },
-            { model: "gemini-3.8-flash-tts", keyMode: "acme", ...row(12, 100_000, 60_000, 0, null) },
-          ],
-          byStep: [{ step: "gemini_reorder", keyMode: "acme", ...row(10, 2_600_000, 60_000, 80_000, 2.475) }],
-          byAcmeKey: [{ acmeKeyId: 1, hint: "…a1b2", label: "tài khoản 1", ...row(42, 3_100_000, 210_000, 95_000, null) }],
-          byDay: [{ day: "2026-12-16", acme: row(42, 3_100_000, 210_000, 95_000, null), own: row(12, 900_000, 60_000, 20_000, 0.9525) }],
-          topRuns: [{ runId: 106, keyMode: "acme", status: "success", videos: 4, ...row(5, 400_000, 20_000, 9_000, 0.4) }],
-        });
-      }
       if (sub === "/settings" && method === "PUT") {
         this.adminWrites.push({ path: sub, body: b });
         if (b.pipelineConcurrency !== undefined) this.concurrency = b.pipelineConcurrency as number | null;

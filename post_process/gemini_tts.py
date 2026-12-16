@@ -90,14 +90,12 @@ try:  # python -m post_process.gemini_tts
     from post_process.gemini_errors import (E_AUTH, E_INPUT, E_NETWORK, E_NO_OUTPUT, E_QUOTA_DAILY,
                                             E_TOO_LONG, E_UNEXPECTED, GeminiError, format_error,
                                             http_error, is_daily_quota, parse_retry_after)
-    from post_process.gemini_usage import report_usage
     from post_process.continuation import answer_attempts, fingerprint, load_state, report_salvage, save_state
     from post_process.errors import E_NO_GOOD_VIDEOS
 except ImportError:  # python post_process/gemini_tts.py
     from gemini_errors import (E_AUTH, E_INPUT, E_NETWORK, E_NO_OUTPUT, E_QUOTA_DAILY, E_TOO_LONG,
                                E_UNEXPECTED, GeminiError, format_error, http_error, is_daily_quota,
                                parse_retry_after)
-    from gemini_usage import report_usage
     from continuation import answer_attempts, fingerprint, load_state, report_salvage, save_state
     from errors import E_NO_GOOD_VIDEOS
 
@@ -211,7 +209,6 @@ def synthesize(model: str, lines: list[str], style: str, voice: str, api_key: st
         try:
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_S) as response:
                 data = json.loads(response.read().decode("utf-8"))
-            report_usage(model, data)
             break
         except HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:1500]
