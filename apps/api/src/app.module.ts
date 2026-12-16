@@ -3,6 +3,7 @@ import { APP_FILTER, APP_GUARD } from "@nestjs/core";
 import { AdminController, AdminSessionController } from "./admin/admin.controller.js";
 import { AdminGuard, AdminSessions } from "./admin/admin.guard.js";
 import { AdminService } from "./admin/admin.service.js";
+import { MetricsService } from "./admin/metrics.service.js";
 import { ApifyService } from "./apify/apify.service.js";
 import { AuthController } from "./auth/auth.controller.js";
 import { UserGuard } from "./auth/auth.guard.js";
@@ -54,6 +55,7 @@ import { RateLimitGuard } from "./system/rate-limit.guard.js";
     UserGuard,
     AdminSessions,
     AdminGuard,
+    MetricsService,
     PipelineService,
     RunsService,
     FeedbackService,

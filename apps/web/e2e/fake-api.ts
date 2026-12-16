@@ -6,6 +6,10 @@ import {
   type FinalVideoDto,
   type FinalVideosDto,
   type GuideKey,
+  type InterviewCandidateDto,
+  type InterviewDto,
+  type MetricPeriod,
+  type MvpMetricsDto,
   WELCOME_GUIDES,
   type MeDto,
   type ProfileDto,
@@ -100,6 +104,9 @@ export class FakeApi {
   userMaxActiveRuns: number | null = null;
   /** Body của các PUT /settings và PATCH /users/:id của trang admin. */
   adminWrites: { path: string; body: unknown }[] = [];
+  /** Admin → Chỉ số MVP: tài khoản đang đánh dấu nội bộ, ghi chép phỏng vấn. */
+  userInternal = false;
+  interviews: InterviewDto[] = [];
   systemEvents: SystemEventDto[] = [
     { id: 1, level: "error", kind: "run.failed", message: "Run 105 lỗi hệ thống ở bước compose (E_FAILED): ffmpeg thoát mã 1", detail: {}, count: 3, firstAt: NOW, lastAt: NOW, alertedAt: NOW, resolvedAt: null },
     { id: 2, level: "warn", kind: "disk.low", message: "Ổ chứa video còn 8.2 GB trống (ngưỡng 10 GB)", detail: {}, count: 1, firstAt: NOW, lastAt: NOW, alertedAt: NOW, resolvedAt: null },
@@ -149,6 +156,37 @@ export class FakeApi {
   }
 
   /** Như PipelineService.snapshot (trang admin → Hệ thống). */
+  private metrics(period: MetricPeriod): MvpMetricsDto {
+    const views = this.interviews.filter((i) => i.views !== null).map((i) => i.views!);
+    const orders = this.interviews.filter((i) => i.orders !== null);
+    const pen = this.interviews.filter((i) => i.penalized !== null);
+    return {
+      period,
+      signups: period === "30" ? 12 : 40,
+      internalUsers: this.userInternal ? 3 : 2,
+      activation: { hit: 21, of: 35, rate: 0.6, pending: 5, pendingActivated: 2, medianHoursToFirstVideo: 3.5 },
+      retention: { hit: 4, of: 20, rate: 0.2, pending: 3 },
+      payment: { hit: 1, of: 12, rate: 1 / 12, paidBeforeLimit: 1, medianDaysToPay: 2, ofSignups: { hit: 2, of: 40, rate: 0.05 } },
+      cohorts: [
+        { week: "2026-12-14", signups: 5, activation: { hit: 0, of: 0, rate: null }, retention: { hit: 0, of: 0, rate: null }, payment: { hit: 0, of: 1, rate: 0 }, immature: true },
+        { week: "2026-11-02", signups: 10, activation: { hit: 6, of: 10, rate: 0.6 }, retention: { hit: 2, of: 6, rate: 1 / 3 }, payment: { hit: 1, of: 5, rate: 0.2 }, immature: false },
+      ],
+      interviews: {
+        people: new Set(this.interviews.map((i) => i.userId)).size,
+        medianViews: views.length ? views.sort((a, b) => a - b)[Math.floor(views.length / 2)]! : null,
+        withOrders: { hit: orders.filter((i) => i.orders! > 0).length, of: orders.length, rate: orders.length ? orders.filter((i) => i.orders! > 0).length / orders.length : null },
+        penalized: { hit: pen.filter((i) => i.penalized).length, of: pen.length, rate: pen.length ? pen.filter((i) => i.penalized).length / pen.length : null },
+      },
+    };
+  }
+
+  private candidates(): InterviewCandidateDto[] {
+    return [
+      { userId: 7, name: "Chị Lan", email: null, phone: "0901234567", videos: 42, lastRunAt: NOW, paid: true, contactOk: true, avgResult: 4.5, interviews: this.interviews.length, lastInterviewAt: this.interviews[0]?.createdAt ?? null },
+      { userId: 9, name: "Anh Minh", email: "minh@example.com", phone: null, videos: 15, lastRunAt: NOW, paid: false, contactOk: false, avgResult: null, interviews: 0, lastInterviewAt: null },
+    ];
+  }
+
   private system(): SystemStatusDto {
     const runs = [...this.runs.values()].map((r) => r.detail);
     const dto = (d: RunDetailDto) => ({ id: d.id, userId: 1, status: d.status as "queued" | "running", createdAt: d.createdAt, startedAt: d.startedAt, currentStep: d.currentStep, restarts: d.id === 106 ? 1 : 0 });
@@ -316,6 +354,30 @@ export class FakeApi {
         });
       }
       if (sub === "/feedback/stats") return json(this.feedbackStats());
+      if (sub === "/metrics") return json(this.metrics((q.get("period") ?? "90") as MetricPeriod));
+      if (sub === "/metrics/candidates") return json(this.candidates());
+      if (sub === "/metrics/interviews" && method === "GET") return json({ items: this.interviews });
+      if (sub === "/metrics/interviews" && method === "POST") {
+        this.adminWrites.push({ path: sub, body: b });
+        const c = this.candidates().find((x) => x.userId === b.userId)!;
+        const item: InterviewDto = {
+          id: this.interviews.length + 1,
+          userId: c.userId,
+          userName: c.name,
+          channel: b.channel as InterviewDto["channel"],
+          views: b.views === null ? null : Number(b.views),
+          orders: b.orders === null ? null : Number(b.orders),
+          penalized: b.penalized as boolean | null,
+          note: String(b.note ?? ""),
+          createdAt: NOW,
+        };
+        this.interviews.unshift(item);
+        return json(item, 201);
+      }
+      if ((m = sub.match(/^\/metrics\/interviews\/(\d+)$/)) && method === "DELETE") {
+        this.interviews = this.interviews.filter((i) => i.id !== Number(m![1]));
+        return json({ ok: true });
+      }
       if (sub === "/system") return json(this.system());
       if (sub === "/system/events") {
         const items = this.systemEvents.filter((e) => q.get("open") !== "1" || !e.resolvedAt);
@@ -337,10 +399,11 @@ export class FakeApi {
         if (method === "PATCH") {
           this.adminWrites.push({ path: sub, body: b });
           if (b.maxActiveRuns !== undefined) this.userMaxActiveRuns = b.maxActiveRuns as number | null;
+          if (b.internal !== undefined) this.userInternal = b.internal as boolean;
         }
         const me = this.me();
         return json({
-          user: { ...me.user, status: "active", note: null, lastSeenAt: NOW, termsAcceptedAt: NOW, maxActiveRuns: this.userMaxActiveRuns, maxActiveRunsDefault: 2 },
+          user: { ...me.user, status: "active", note: null, lastSeenAt: NOW, termsAcceptedAt: NOW, maxActiveRuns: this.userMaxActiveRuns, maxActiveRunsDefault: 2, internal: this.userInternal, freeExhaustedAt: null },
           wallet: me.wallet,
           keys: this.profile(),
           sessions: [],

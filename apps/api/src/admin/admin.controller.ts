@@ -37,6 +37,7 @@ import { AlertsService } from "../system/alerts.service.js";
 import { MonitorService } from "../system/monitor.service.js";
 import { ADMIN_COOKIE, ADMIN_SESSION_HOURS, AdminGuard, AdminSessions, safeEqual } from "./admin.guard.js";
 import { AdminService } from "./admin.service.js";
+import { MetricsService } from "./metrics.service.js";
 
 const RUN_STATUSES: RunStatus[] = ["queued", "running", "success", "failed", "cancelled", "interrupted"];
 
@@ -113,6 +114,7 @@ export class AdminController {
     private readonly pipeline: PipelineService,
     private readonly alerts: AlertsService,
     private readonly monitor: MonitorService,
+    private readonly metrics: MetricsService,
   ) {}
 
   private log(req: Request, action: string, target: string | null, detail: Record<string, unknown> = {}) {
@@ -127,6 +129,38 @@ export class AdminController {
   @Get("overview")
   overview() {
     return this.admin.overview();
+  }
+
+  // ----- Chỉ số MVP -----
+
+  /** ?period=30 | 90 | all (theo ngày đăng ký). */
+  @Get("metrics")
+  mvpMetrics(@Query("period") period?: string) {
+    return this.metrics.mvp(MetricsService.period(period));
+  }
+
+  @Get("metrics/candidates")
+  candidates() {
+    return this.metrics.candidates();
+  }
+
+  @Get("metrics/interviews")
+  async interviews(@Query("userId") userId?: string) {
+    return { items: await this.metrics.interviews(userId ? Number(userId) || -1 : undefined) };
+  }
+
+  @Post("metrics/interviews")
+  async addInterview(@Body() body: unknown, @Req() req: Request) {
+    const item = await this.metrics.addInterview(body);
+    await this.log(req, "interview.add", `user:${item.userId}`, { id: item.id });
+    return item;
+  }
+
+  @Delete("metrics/interviews/:id")
+  async deleteInterview(@Param("id", ParseIntPipe) id: number, @Req() req: Request) {
+    await this.metrics.deleteInterview(id);
+    await this.log(req, "interview.delete", `interview:${id}`);
+    return { ok: true };
   }
 
   // ----- Người dùng -----

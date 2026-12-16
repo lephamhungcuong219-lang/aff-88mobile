@@ -231,6 +231,26 @@ Người đã vào đọc hướng dẫn setup Apify và Gemini là khách hàng
 - Mục tiêu cuộc liên hệ: gỡ vướng ở bước lấy key và bật thanh toán Gemini, giới thiệu Payment package.
 - Cần: ghi nhận sự kiện "đã xem hướng dẫn setup" theo tài khoản và báo về cho Sales; nêu trong chính sách quyền riêng tư rằng Acme có thể liên hệ hỗ trợ dựa trên hoạt động trong ứng dụng.
 
+## Chỉ số đo độ hiệu quả của MVP (16/12)
+
+Xem ở admin → Chỉ số MVP. Mọi chỉ số tính theo người đăng ký trong khoảng đã chọn (30 ngày, 90 ngày, từ trước tới nay) và chia theo tuần đăng ký (thứ Hai, giờ Việt Nam). Tài khoản nội bộ hoặc tài khoản thử (admin → Người dùng → chi tiết → "Tài khoản nội bộ") không được tính.
+
+| Chỉ số | Cách tính | Mục tiêu |
+|---|---|---|
+| Kích hoạt | Người có ít nhất 1 video làm xong trong 7 ngày đầu / người đăng ký đã đủ 7 ngày | trên 50% |
+| Quay lại | Người có tạo run trong ngày 8–14 / người đã chạy trong 7 ngày đầu và đã đủ 14 ngày | trên 30% |
+| Trả tiền (quan trọng nhất) | Người đã nạp tiền thành công / người đã hết miễn phí. Credit admin cấp tay không tính | 10–15% trở lên |
+| Kết quả thật | Ghi chép sau khi gọi điện hoặc nhắn Zalo: lượt xem cao nhất, số đơn, kênh có bị phạt không. Mỗi câu lấy câu trả lời gần nhất của từng người | hỏi 5–10 người |
+
+- "Hết miễn phí" là thời điểm **đầu tiên** người dùng không đủ credit miễn phí cho thêm một video. Có hai trường hợp:
+  - bị từ chối tạo run vì thiếu credit;
+  - sau khi tính phí một run, đã hết lượt miễn phí tuần đầu và credit miễn phí còn lại ít hơn giá một video.
+
+  Thời điểm này được ghi ở `users.free_exhausted_at`. Với dữ liệu có từ trước, thời điểm được suy ra từ sổ giao dịch: run làm số dư miễn phí xuống dưới giá một video, hoặc run đã phải trừ vào credit đã nạp.
+- Credit miễn phí được cấp lại mỗi tuần, nên một người có thể hết miễn phí nhiều lần. Chỉ số này chỉ dùng lần đầu, tức lần đầu người dùng phải quyết định có trả tiền hay không.
+- Mẫu dưới 20 người thì trang ghi "Mẫu còn nhỏ": con số dao động mạnh, chưa nên kết luận.
+- Danh sách "Nên hỏi trực tiếp" xếp người dùng theo số video đã làm. Trang cũng cho biết họ đã nạp tiền chưa và đã đồng ý cho liên hệ trong form phản hồi chưa.
+
 ## Câu hỏi còn mở
 
 - [x] ĐÃ DUYỆT 03/12 — các đề xuất trong tài liệu "Acme — Mô hình kinh doanh": ngưỡng VIP 300.000đ credit trả phí/30 ngày, quyền lợi VIP (lưu 60 ngày + 1GB), giá dung lượng 15.000đ/49.000đ/149.000đ mỗi 30 ngày, 5 mức Payment package, cách chống lạm dụng credit miễn phí

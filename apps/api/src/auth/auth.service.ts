@@ -39,6 +39,10 @@ export interface UserRow {
   /** Số lần chạy chưa xong tối đa riêng của tài khoản (null = mặc định của server). */
   max_active_runs: number | null;
   note: string | null;
+  /** Tài khoản nội bộ / thử: không tính vào chỉ số MVP. */
+  internal: boolean;
+  /** Lần đầu không đủ credit miễn phí cho thêm một video. */
+  free_exhausted_at: Date | null;
   created_at: Date;
   last_seen_at: Date | null;
 }

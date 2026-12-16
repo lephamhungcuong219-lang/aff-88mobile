@@ -233,6 +233,26 @@ export class BillingService {
     maxVideos: number,
     create: (tx: Tx, hold: { amount: number; freeVideos: number }) => Promise<T>,
   ): Promise<T> {
+    try {
+      return await this.reserve(userId, keyMode, maxVideos, create);
+    } catch (err) {
+      // chạm trần miễn phí: mốc cho chỉ số "trả tiền" (admin → Chỉ số MVP)
+      if (err instanceof PaymentRequired) await this.markFreeExhausted(this.sql as unknown as Tx, userId);
+      throw err;
+    }
+  }
+
+  /** Lần đầu người dùng không đủ credit miễn phí cho thêm một video (giữ mốc đầu tiên). */
+  private async markFreeExhausted(tx: Tx, userId: number): Promise<void> {
+    await tx`update users set free_exhausted_at = now() where id = ${userId} and free_exhausted_at is null`;
+  }
+
+  private async reserve<T>(
+    userId: number,
+    keyMode: KeyMode,
+    maxVideos: number,
+    create: (tx: Tx, hold: { amount: number; freeVideos: number }) => Promise<T>,
+  ): Promise<T> {
     return this.sql.begin(async (raw) => {
       const tx = raw as unknown as Tx;
       const w = await this.lockWallet(tx, userId);
@@ -297,6 +317,9 @@ export class BillingService {
           acme_cost = ${keyMode === "acme" ? videos * ACME_AI_COST_PER_VIDEO : 0},
           hold_amount = 0, free_videos_hold = 0
         where id = ${runId}`;
+      // hết lượt miễn phí tuần đầu và credit miễn phí còn lại không đủ cho một video nữa
+      const freeLeftAfter = Number(w.free_balance) - fromFree;
+      if (BillingService.freeVideosLeft(createdAt, w.free_videos_used) === 0 && freeLeftAfter < priceFor(keyMode)) await this.markFreeExhausted(tx, userId);
     });
   }
 

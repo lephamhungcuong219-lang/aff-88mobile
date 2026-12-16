@@ -5,3 +5,4 @@ export * from "./profiles.js";
 export * from "./billing.js";
 export * from "./retry.js";
 export * from "./system.js";
+export * from "./metrics.js";

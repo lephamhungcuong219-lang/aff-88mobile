@@ -358,4 +358,30 @@ export const MIGRATIONS: string[] = [
   `
   alter table run_steps add column waiting_for text;
   `,
+  // 17: chỉ số MVP. internal: tài khoản nội bộ / thử, không tính vào chỉ số. free_exhausted_at: lần đầu không đủ credit
+  // miễn phí cho thêm một video (mẫu số của tỉ lệ trả tiền). user_interviews: ghi chép phỏng vấn người dùng.
+  // Điền free_exhausted_at cho dữ liệu cũ: run làm số dư miễn phí xuống dưới giá một video, hoặc run đã phải trừ vào credit đã nạp.
+  `
+  alter table users
+    add column internal boolean not null default false,
+    add column free_exhausted_at timestamptz;
+  update users u set free_exhausted_at = x.at from (
+    select user_id, min(at) as at from (
+      select user_id, created_at as at from ledger where kind = 'run' and free_after < 5000
+      union all
+      select user_id, coalesce(finished_at, created_at) from runs where charged_from_paid > 0 and user_id is not null
+    ) e group by user_id
+  ) x where x.user_id = u.id;
+  create table user_interviews (
+    id          bigserial primary key,
+    user_id     bigint not null references users(id) on delete cascade,
+    channel     text not null,
+    views       bigint,
+    orders      integer,
+    penalized   boolean,
+    note        text not null default '',
+    created_at  timestamptz not null default now()
+  );
+  create index user_interviews_user_idx on user_interviews (user_id, created_at desc);
+  `,
 ];

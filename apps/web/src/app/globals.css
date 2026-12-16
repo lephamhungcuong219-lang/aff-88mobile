@@ -5721,3 +5721,94 @@ a.table__row:hover {
   color: #fff;
   font-size: 11px;
 }
+
+/* Admin → Chỉ số MVP */
+.adm-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 16px;
+}
+.adm-kpi {
+  border-top-width: 4px;
+}
+.adm-kpi.is-good {
+  border-top-color: var(--success);
+}
+.adm-kpi.is-warn {
+  border-top-color: var(--warning);
+}
+.adm-kpi.is-bad {
+  border-top-color: var(--danger);
+}
+.adm-kpi__value {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.adm-kpi__value b {
+  font-size: 32px;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.adm-kpi__badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+}
+.adm-kpi.is-good .adm-kpi__badge {
+  background: var(--success-bg);
+  color: var(--success-text);
+}
+.adm-kpi.is-warn .adm-kpi__badge {
+  background: var(--warning-bg);
+  color: var(--warning-text);
+}
+.adm-kpi.is-bad .adm-kpi__badge {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+.adm-kpi__count,
+.adm-kpi__note {
+  margin: 0;
+  font-size: 13px;
+}
+.adm-rate {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.adm-rate.is-good {
+  color: var(--success-text);
+}
+.adm-rate.is-bad {
+  color: var(--danger-text);
+}
+.adm-cohort--young td {
+  font-style: italic;
+  color: var(--text-tertiary);
+}
+.adm-interview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--border-default);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+.adm-interview textarea {
+  border: 1px solid var(--border-input);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font: inherit;
+}
+.btn--link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}

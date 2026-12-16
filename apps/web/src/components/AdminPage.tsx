@@ -13,10 +13,11 @@ import { fileSize } from "@/lib/format";
 import { KEEP_DAYS_PARTS, money, STORAGE_PLANS } from "@/lib/pricing";
 import type { FeedbackTrigger } from "@media/shared";
 import { FeedbackTab, PlaybookTab, StatsStrip, type FeedbackStats } from "./AdminFeedback";
+import { MetricsTab } from "./AdminMetrics";
 import { SystemTab } from "./AdminSystem";
 
-type Tab = "overview" | "ux" | "feedback" | "users" | "runs" | "orders" | "keys" | "system" | "audit";
-const TABS: Tab[] = ["overview", "ux", "feedback", "users", "runs", "orders", "keys", "system", "audit"];
+type Tab = "overview" | "metrics" | "ux" | "feedback" | "users" | "runs" | "orders" | "keys" | "system" | "audit";
+const TABS: Tab[] = ["overview", "metrics", "ux", "feedback", "users", "runs", "orders", "keys", "system", "audit"];
 /** "#ux", "#feedback"…: mở thẳng tab đó (gửi link cho nhân viên). */
 const tabFromHash = (): Tab => {
   const h = typeof window === "undefined" ? "" : window.location.hash.slice(1);
@@ -61,6 +62,9 @@ interface UserDetail {
     /** Mức riêng (VIP / Enterprise); null = theo mặc định của server. */
     maxActiveRuns: number | null;
     maxActiveRunsDefault: number;
+    /** Tài khoản nội bộ / thử: không tính vào Chỉ số MVP. */
+    internal: boolean;
+    freeExhaustedAt: string | null;
   };
   wallet: WalletDto;
   keys: ProfileDto;
@@ -159,6 +163,7 @@ export function AdminPage() {
           {(
             [
               ["overview", "Tổng quan"],
+              ["metrics", "Chỉ số MVP"],
               ["ux", "Trải nghiệm người dùng"],
               ["feedback", newFeedback ? `Phản hồi (${newFeedback} mới)` : "Phản hồi"],
               ["users", "Người dùng"],
@@ -180,6 +185,7 @@ export function AdminPage() {
       </header>
       {toast && <div className={`adm__toast ${toast.ok ? "is-ok" : "is-err"}`}>{toast.text}</div>}
       {tab === "overview" && <OverviewTab run={run} openTab={setTab} />}
+      {tab === "metrics" && <MetricsTab run={run} openUser={openUser} />}
       {tab === "ux" && <PlaybookTab openInbox={openInbox} />}
       {tab === "feedback" && <FeedbackTab key={inboxTrigger} run={run} openUser={openUser} openPlaybook={() => setTab("ux")} initialTrigger={inboxTrigger} />}
       {tab === "users" && <UsersTab run={run} userId={userId} setUserId={setUserId} />}
@@ -479,6 +485,19 @@ function UserDetailView({ run, id, onBack }: { run: Runner; id: number; onBack: 
             </tr>
           </tbody>
         </table>
+      </section>
+
+      <section className="adm__card" data-testid="adm-internal">
+        <h3>Chỉ số MVP</h3>
+        <label className="adm__row">
+          <input
+            type="checkbox"
+            checked={u.internal}
+            onChange={(e) => act(`/users/${id}`, json("PATCH", { internal: e.target.checked }), e.target.checked ? "Đã đánh dấu tài khoản nội bộ" : "Đã bỏ đánh dấu")}
+          />
+          Tài khoản nội bộ / thử (không tính vào Chỉ số MVP)
+        </label>
+        <p className="adm__muted">Hết miễn phí lần đầu: {u.freeExhaustedAt ? when(u.freeExhaustedAt) : "chưa"}</p>
       </section>
 
       <section className="adm__card" data-testid="adm-max-runs">

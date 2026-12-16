@@ -111,6 +111,8 @@ export class AdminService {
         lastSeenAt: iso(row.last_seen_at),
         termsAcceptedAt: iso(row.terms_accepted_at),
         maxActiveRuns: row.max_active_runs ?? null,
+        internal: row.internal,
+        freeExhaustedAt: iso(row.free_exhausted_at),
         maxActiveRunsDefault: this.config.maxActiveRunsPerUser,
       },
       wallet: await this.billing.wallet(id),
@@ -152,6 +154,10 @@ export class AdminService {
       const n = body.maxActiveRuns === null || body.maxActiveRuns === "" ? null : Number(body.maxActiveRuns);
       if (n !== null && (!Number.isInteger(n) || n < 1 || n > 50)) throw new BadRequestException("maxActiveRuns: số nguyên 1–50, hoặc để trống");
       await this.sql`update users set max_active_runs = ${n} where id = ${id}`;
+    }
+    if (body.internal !== undefined) {
+      if (typeof body.internal !== "boolean") throw new BadRequestException("internal: true | false");
+      await this.sql`update users set internal = ${body.internal} where id = ${id}`;
     }
     if (body.preferredKeys !== undefined) {
       if (body.preferredKeys !== "acme" && body.preferredKeys !== "own") throw new BadRequestException("preferredKeys: acme | own");
