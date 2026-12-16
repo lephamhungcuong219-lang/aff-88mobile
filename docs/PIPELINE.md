@@ -1,19 +1,20 @@
 # Pipeline xử lý video Douyin (post_process)
 
-Tài liệu mô tả flow hiện tại trên n8n: từ dữ liệu Douyin (Apify) đến các video ngắn đã dựng lại,
-đã che caption tiếng Trung và có lời thoại tiếng Việt (chưa có giọng đọc).
+Các bước `apps/api` chạy cho mỗi run: từ link Douyin đến các video ngắn đã dựng lại, đã che caption tiếng Trung,
+có giọng đọc và phụ đề tiếng Việt.
 
-Cập nhật: 2026-11-20.
+Cập nhật: 2026-12-16.
 
 ## Tổng quan
 
 ```
-Apify (JSON Douyin)
+link Douyin
   │
   ▼
 1. make_dir          tạo thư mục job
-2. download_media    tải video + nhạc, HEVC -> H.264
-3. split_video       cắt video thành các cảnh (clip) + scenelog
+   fetch_info        lấy thông tin video từ Apify (awemeId, link tải); không phải script, apps/api tự gọi
+2. download_media    tải video + nhạc (bỏ qua nếu video đã có trong kho media/library/)
+3. split_video       cắt video thành các cảnh (clip) + scenelog; HEVC -> H.264 trước khi cắt
 4. compress_clips    bản nhỏ của các clip để gửi Gemini
 5. gemini_reorder    Gemini lên kế hoạch nhiều video ngắn (thứ tự cảnh)
 6. remove_captions   dò vị trí + thời gian caption tiếng Trung (captions.json), không sửa clip
@@ -27,18 +28,23 @@ video hoàn chỉnh: <job>/output/final/
 ```
 
 Bước 6 không phụ thuộc bước 4-5: có thể chạy ngay sau bước 3 (song song), miễn là xong trước bước 7.
+Mỗi bước có loại tài nguyên riêng (`packages/shared/src/steps.ts`): bước 3, 4, 6, 7, 10 dùng suất CPU; bước Gemini,
+Apify và tải video dùng suất riêng của dịch vụ (xem "Hàng đợi và suất xử lý" trong [README](../README.md)).
 
 ## Quy ước chung
 
-- Mọi script nằm trong `post_process/`, chạy trong container n8n bằng
-  `python -m post_process.<tên_script> ...` (đã có `PYTHONPATH=/opt`, Python trong `/opt/venv`).
-  Trong container **không dùng `uv run`**.
-- Đường dẫn trong container: thư mục `/data/media` = `C:\Code\n8n-media\media` trên máy.
-  Mọi file phải đọc/ghi trong `/data/media` (n8n giới hạn bằng `N8N_RESTRICT_FILE_ACCESS_TO`).
+- Mọi script nằm trong `post_process/`. `apps/api` chạy từng bước bằng `<PYTHON_BIN> -m post_process.<tên_script> ...`
+  với `PYTHONPATH` là thư mục gốc repo (trong image `acme-api`: `/app`, Python ở `/opt/venv`). Chạy tay ở máy dev:
+  `uv run python -m post_process.<tên_script> ...` từ thư mục gốc repo.
+- Đường dẫn: `apps/api` tính đường dẫn của từng bước từ thư mục job và `awemeId`
+  ([step-commands.ts](../apps/api/src/pipeline/step-commands.ts)), không đọc từ stdout của bước trước.
+  Thư mục job là `<MEDIA_ROOT>/jobs/<jobId>`; trong container `MEDIA_ROOT=/data/media` = `./media` trên máy chủ.
+- Tham số form của mỗi run được truyền cho script bằng cờ dòng lệnh hoặc biến môi trường (`packages/shared/src/params.ts`),
+  ghi đè giá trị trong `.env` cho riêng process của run đó.
 - **stdout**: dòng đầu là kết quả. Có thêm dòng sau ở `render_videos` (`proxy:`), `split_video` (`long_scenes:`) và
-  `gemini_reorder` (`overlap:`); với các bước này n8n lấy kết quả bằng `.match(/^dir:(.*)$/m)[1]` (hoặc `json:`, `proxy:`)
-  thay vì `.trim().replace(...)`. **stderr** là nhật ký tiến trình
-  và lý do lỗi. Exit code `0` = thành công, `1` = thất bại; khi thất bại stdout luôn là `fail`.
+  `gemini_reorder` (`overlap:`). App lưu stdout vào bước của run để xem lại. **stderr** là nhật ký tiến trình
+  và lý do lỗi, ghi vào log của bước (`<job>/logs/<runId>-<NN>-<bước>.log`).
+  Exit code `0` = thành công, `1` = thất bại; khi thất bại stdout luôn là `fail`.
 - Tiền tố stdout:
 
   | Tiền tố | Ý nghĩa |
@@ -52,16 +58,16 @@ Bước 6 không phụ thuộc bước 4-5: có thể chạy ngay sau bước 3 
 
 - **Tiến độ** (`split_video`, `remove_captions`, `render_videos`, `compose_videos`): dòng stderr
   `progress:<đã xong>/<tổng> <ghi chú>`, hoặc `progress:- <ghi chú>` cho giai đoạn chưa đếm được
-  (`post_process/progress.py`). apps/api hiện thành thanh tiến độ trên bước; n8n bỏ qua.
+  (`post_process/progress.py`). apps/api hiện thành thanh tiến độ trên bước.
 - **Mã lỗi** (các bước gọi Gemini: 5, 8, 9): mỗi lỗi là một dòng stderr dạng
-  `[<script>] <MÃ>: <nội dung>`, định nghĩa trong `post_process/gemini_errors.py`. Lấy mã trong n8n:
-  `{{ ($json.stderr.match(/\] (E_[A-Z_]+):/) || [])[1] }}`
+  `[<script>] <MÃ>: <nội dung>`, định nghĩa trong `post_process/gemini_errors.py`. apps/api lấy mã bằng
+  `/\] (E_[A-Z_]+):/` ([process-runner.ts](../apps/api/src/pipeline/process-runner.ts)) và hiện gợi ý xử lý tương ứng.
 
   | Mã | Ý nghĩa | Nên làm |
   |---|---|---|
   | `E_QUOTA_DAILY` | hết hạn mức request/ngày của model; báo **ngay**, không thử lại. Cuối dòng có `retry_after=<giây>s` | chờ theo `retry_after` hoặc nâng tier, rồi chạy lại |
   | `E_RATE_LIMIT` | vẫn bị giới hạn theo phút sau khi đã thử lại | chạy lại sau ít phút |
-  | `E_AUTH` | thiếu/sai API key, không có quyền (HTTP 401/403) | kiểm tra `GEMINI_API_KEY` |
+  | `E_AUTH` | thiếu/sai API key, không có quyền (HTTP 401/403) | kiểm tra key Gemini (trang Profile, hoặc key Acme ở admin) |
   | `E_BAD_REQUEST` | request bị từ chối (HTTP 400/404: sai tên model, dữ liệu sai) | xem nội dung lỗi |
   | `E_SERVER` | lỗi phía Google (HTTP 5xx) sau khi thử lại | chạy lại sau |
   | `E_NETWORK` | không kết nối được Gemini sau khi thử lại | kiểm tra mạng |
@@ -72,10 +78,9 @@ Bước 6 không phụ thuộc bước 4-5: có thể chạy ngay sau bước 3 
   | `E_INPUT` | thiếu/sai file hoặc tham số đầu vào | sửa lệnh |
   | `E_UNEXPECTED` | lỗi khác (bug) | báo lại |
 
-- Trong n8n, đường dẫn của bước sau được tính từ stdout của node ngay trước (`$json.stdout`).
-  Khi cần stdout của một node xa hơn, dùng `$('Tên node').item.json.stdout`.
-- Sửa file trong `post_process/` thì phải build lại image: `docker compose up -d --build n8n`.
-  Đổi biến trong `.env` thì phải tạo lại container: `docker compose up -d --force-recreate n8n`.
+- Sửa file trong `post_process/` thì phải build lại image: `docker compose up -d --build api`.
+  Đổi biến trong `.env` thì phải tạo lại container: `docker compose up -d --force-recreate api`.
+  Chạy `apps/api` trực tiếp (không Docker) thì script được đọc lại mỗi lần chạy bước, không cần build.
 
 ## Cấu trúc thư mục của một job
 
@@ -128,6 +133,8 @@ hướng dẫn (tạo lại `./media` hoặc khởi động lại container).
 ### 2. download_media
 
 Tải video không watermark và nhạc; nếu video là HEVC (H.265) thì chuyển sang H.264 + AAC và xoá bản HEVC.
+apps/api chạy với `--defer-reencode`: bước tải chỉ chờ mạng, việc chuyển HEVC (tốn CPU) để cho bước 3.
+Video đã có trong kho `<MEDIA_ROOT>/library/<awemeId>.mp4|.mp3` thì apps/api không chạy script này mà chép file vào `input/`.
 
 | | |
 |---|---|
@@ -136,9 +143,9 @@ Tải video không watermark và nhạc; nếu video là HEVC (H.265) thì chuy�
 | Output | `<output_dir>/<awemeId>.mp4`, `<output_dir>/<awemeId>.mp3` |
 | stdout | `mp4:<đường dẫn video>` / `fail` |
 
-Lệnh n8n (dữ liệu từ node Apify):
+Chạy tay (`awemeId`, link video, link nhạc lấy từ JSON Apify):
 ```
-python -m post_process.download_media "{{ $json.awemeId }}" "{{ $json.videoUrlNoWatermark }}" "{{ $json.musicUrl }}" /data/media/jobs/<jobId>/input
+python -m post_process.download_media <awemeId> "<videoUrlNoWatermark>" "<musicUrl>" /data/media/jobs/<jobId>/input
 ```
 Link Douyin có chữ ký và hết hạn sau một thời gian: chạy ngay sau khi lấy JSON. Bắt buộc đặt URL trong ngoặc kép
 (URL có ký tự `&`).
@@ -191,13 +198,9 @@ long_scenes:4_47-4_6_7_18     4 trên 47 cảnh dài ≥ 3s: cảnh 4, 6, 7, 18
 long_scenes:0_47              không có cảnh nào
 ```
 
-Parse trong n8n (Code node hoặc biểu thức):
-`const [, long, total, list] = $json.stdout.match(/^long_scenes:(\d+)_(\d+)(?:-([\d_]+))?$/m);`
-`const scenes = list ? list.split('_').map(Number) : [];`
-
-Lệnh n8n (sau `download_media`, stdout `mp4:.../input/<awemeId>.mp4`):
+Lệnh apps/api chạy (`<t>` = `<job>/temp/<awemeId>`, như mọi bước sau):
 ```
-python -m post_process.split_video "{{ $json.stdout.trim().replace(/^mp4:/, '') }}" "{{ (p => p.split('/').slice(0, -2).join('/') + '/temp/' + p.split('/').pop().replace(/\.mp4$/, '') + '/sources')($json.stdout.trim().replace(/^mp4:/, '')) }}"
+python -m post_process.split_video <job>/input/<awemeId>.mp4 <t>/sources
 ```
 
 `scenelog.json`: `{"timecode_list": [...], "scenes": [{"Scene Number", "Start Time (seconds)", "End Time (seconds)", "Length (seconds)", ...}]}`.
@@ -214,9 +217,9 @@ in nhãn `SCENE N` ở góc trên trái. Clip gốc không bị sửa.
 | Output | `<output_dir>/<N>.mp4` |
 | stdout | `dir:<output_dir>` / `fail` |
 
-Lệnh n8n (sau `split_video`, stdout `dir:.../sources`):
+Lệnh apps/api chạy:
 ```
-python -m post_process.compress_clips "{{ $json.stdout.match(/^dir:(.*)$/m)[1].trim() }}" "{{ $json.stdout.match(/^dir:(.*)$/m)[1].trim().replace(/\/sources$/, '/compressed') }}"
+python -m post_process.compress_clips <t>/sources <t>/compressed
 ```
 
 ### 5. gemini_reorder
@@ -271,13 +274,8 @@ cảnh dài đã chia);
 `gemini_reorder` thêm khóa `overlaps` (`runs`, `per_video` có `shared_ratio`) và `source_overlaps` (so từng video output với
 video gốc), xoá hai khóa này khi bắt đầu chạy lại.
 
-Gom stdout của cả hai bước thành một JSON trong n8n: Code node [flows/code/job_stats.js](../flows/code/job_stats.js)
-(cấu trúc giống `stats.json`). Đặt ở nhánh riêng, không chèn giữa chuỗi node.
-
-**Gửi thống kê lên Discord** (công cụ cho người phát triển, không phải tính năng): nhánh riêng từ node "Nấu các cảnh"
-→ Code node [flows/code/discord_stats.js](../flows/code/discord_stats.js) (mode "Run Once for Each Item") đọc
-`stats.json` + `reorder.json`, trả về `content` (tin nhắn ≤ 2000 ký tự: cảnh dài (tính sau khi chia), cảnh dài đã chia nhỏ, đoạn trùng dài nhất với video gốc của từng video, đoạn trùng dài nhất giữa từng cặp video; một cảnh lẻ cũng là một đoạn)
-và `color` (đỏ khi có đoạn vượt mức tối đa trong `.env`, còn lại xanh) → node Discord gửi `{{ $json.content }}`.
+Các thống kê này được tóm tắt cho người dùng trong `stats.txt` (bước 10). `flows/code/job_stats.js` và
+`flows/code/discord_stats.js` là Code node của workflow n8n cũ, app không dùng.
 
 **Ngữ cảnh:** request có kèm **toàn bộ âm thanh gốc** liền mạch của video (`<job>/input/<awemeId>.mp4`, MP3 mono 48k, đặt trước các clip;
 không có file hoặc không có tiếng thì bỏ qua). Gemini chép lời gốc (`source_script`), dịch (`source_script_vi`) và tóm tắt mạch kể
@@ -353,9 +351,9 @@ Trường lấy từ Gemini: `product`, `aspects`, `angle`, `title`, `summary`, 
 Mọi thời gian (`src_*`, `out_*`, `duration`, `total_duration`) do script tính từ `scenelog.json`.
 Khi chạy thật, `reorder.json` và `gem_response.json` của lần trước bị xoá trước khi gọi Gemini.
 
-Lệnh n8n (sau `compress_clips`, stdout `dir:.../compressed`):
+Lệnh apps/api chạy (lần chạy lại thêm `--continue` hoặc `--salvage`, xem quy tắc kiểm tra ở trên):
 ```
-python -m post_process.gemini_reorder "{{ $json.stdout.trim().replace(/^dir:/, '').replace(/\/compressed$/, '/scenelog.json') }}" "{{ $json.stdout.trim().replace(/^dir:/, '') }}" "{{ $json.stdout.trim().replace(/^dir:/, '').replace(/\/compressed$/, '/reorder.json') }}"
+python -m post_process.gemini_reorder <t>/scenelog.json <t>/compressed <t>/reorder.json
 ```
 
 ### 6. remove_captions
@@ -389,16 +387,16 @@ vượt ra ngoài tấm kính vẫn thấy. Chữ overlay ở vị trí khác đ
 | Input | `sources_dir`: `.../sources`; `output_dir`: `.../clean` (phải khác `sources_dir`) |
 | Output | `<output_dir>/captions.json`; với `panel\|fill` thêm `<output_dir>/<N>.mp4` (clip có caption thì encode lại, không có thì copy nguyên) |
 | stdout | `dir:<output_dir>` / `fail` |
-| Thời gian | khoảng 3-4 phút cho 40 clip 4K (đặt timeout node từ 10 phút) |
+| Thời gian | khoảng 3-4 phút cho 40 clip 4K |
 
 `--mode fill`: chỉ xoá chữ, không có tấm kính. `--preview DIR`: lưu ảnh trước/sau của từng clip (`panel|fill`), hoặc
 một khung hình có vẽ khung chữ dò được màu xanh (`detect`).
 
 `captions.json`: `{"mode", "caption_line": {"center_y", "height"}, "frame": {"width", "height"}, "clips": {"<N>.mp4": {"caption", "method", "glyphs_removed", "detection", "box": {"x","y","w","h"}, "text_box": {"x","y","w","h"}, "start", "end", "hits", "rows", "mask_share"}}}`.
 
-Lệnh n8n (sau `gemini_reorder`, stdout `json:.../reorder.json`):
+Lệnh apps/api chạy:
 ```
-python -m post_process.remove_captions "{{ $json.stdout.match(/^json:(.*)$/m)[1].trim().replace(/\/reorder\.json$/, '/sources') }}" "{{ $json.stdout.match(/^json:(.*)$/m)[1].trim().replace(/\/reorder\.json$/, '/clean') }}"
+python -m post_process.remove_captions <t>/sources <t>/clean
 ```
 
 ### 7. render_videos
@@ -420,12 +418,10 @@ Kiểm tra: thiếu clip nào (ở cả hai thư mục) thì báo ngay trước 
 clip dài hơn vài ms do đệm AAC, cộng dồn qua nhiều cảnh); tham số đầu không phải file `reorder.json`, hoặc `--proxy-dir` trùng thư mục khác, thì `fail`.
 Video được encode lại (H.264 CRF 20 + AAC 192k) để tránh lỗi âm thanh ở chỗ nối. `--no-audio` bỏ âm thanh gốc.
 
-Lệnh n8n (sau `remove_captions`, stdout `dir:.../clean`):
+Lệnh apps/api chạy:
 ```
-python -m post_process.render_videos "{{ $json.stdout.trim().replace(/^dir:/, '').replace(/\/clean$/, '') }}/reorder.json" "{{ $json.stdout.trim().replace(/^dir:/, '').replace(/\/clean$/, '/sources') }}" "{{ $json.stdout.trim().replace(/^dir:/, '').split('/').slice(0, -3).join('/') }}/output" --proxy-dir "{{ $json.stdout.trim().replace(/^dir:/, '').replace(/\/clean$/, '') }}/proxy" --proxy-clips "{{ $json.stdout.trim().replace(/^dir:/, '').replace(/\/clean$/, '') }}/sources" --prefix "{{ $json.stdout.trim().replace(/^dir:/, '').split('/').slice(-2, -1)[0] }}_"
+python -m post_process.render_videos <t>/reorder.json <t>/sources <job>/output --proxy-dir <t>/proxy --proxy-clips <t>/sources --prefix <awemeId>_
 ```
-
-Lấy từng dòng stdout ở node sau: `{{ $json.stdout.match(/^dir:(.*)$/m)[1] }}`, `{{ $json.stdout.match(/^proxy:(.*)$/m)[1] }}`.
 
 ### 8. gemini_voiceover
 
@@ -462,9 +458,9 @@ trong 85-108% của `thời lượng × --rate` (mục tiêu 95%; `--rate` mặc
 Script kiểm tra từng đoạn: `spoken` phải đọc đúng từng chữ tiếng Việt của `text` (chỉ số, ký hiệu, viết tắt, từ
 nước ngoài được viết khác). Thừa chữ, bỏ hoặc đổi chữ có dấu thì gửi lại Gemini sửa (tối đa 3 lần), nếu không thì `fail`.
 
-Lệnh n8n (sau `render_videos`):
+Lệnh apps/api chạy:
 ```
-python -m post_process.gemini_voiceover "{{ $json.stdout.match(/^proxy:(.*)$/m)[1].replace(/\/proxy$/, '') }}/reorder.json" "{{ $json.stdout.match(/^proxy:(.*)$/m)[1] }}"
+python -m post_process.gemini_voiceover <t>/reorder.json <t>/proxy
 ```
 
 ### 9. gemini_tts
@@ -526,9 +522,9 @@ thì chờ rồi thử lại. Hạn mức Tier 1: 100 request/ngày mỗi model,
 }
 ```
 
-Lệnh n8n (sau `gemini_voiceover`, stdout `json:.../voiceover.json`):
+Lệnh apps/api chạy:
 ```
-python -m post_process.gemini_tts "{{ $json.stdout.trim().replace(/^json:/, '') }}" "{{ $json.stdout.trim().replace(/^json:/, '').replace(/\/voiceover\.json$/, '/voice') }}"
+python -m post_process.gemini_tts <t>/voiceover.json <t>/voice
 ```
 
 ### 10. compose_videos
@@ -569,18 +565,19 @@ không làm job thất bại. Trang Results của apps/web hiện và cho tải 
 Tuỳ chọn âm thanh: `--music <awemeId>.mp3` thêm nhạc nền (lặp, mờ dần 1 giây cuối) ở `--music-volume`;
 `--original-volume 0.1` giữ tiếng gốc nhỏ. `--tint light` dùng kính sáng (mặc định `dark` để chữ trắng dễ đọc).
 
-Lệnh n8n (sau `gemini_tts`, stdout `json:.../temp/<awemeId>/tts.json`):
+Lệnh apps/api chạy (cộng thêm cờ từ form: nhạc nền, âm lượng, kính, phụ đề…):
 ```
-python -m post_process.compose_videos "{{ $json.stdout.trim().replace(/^json:/, '') }}" "{{ $json.stdout.trim().replace(/^json:/, '').split('/').slice(0, -3).join('/') }}/output" "{{ $json.stdout.trim().replace(/^json:/, '').split('/').slice(0, -3).join('/') }}/output/final"
+python -m post_process.compose_videos <t>/tts.json <job>/output <job>/output/final --prefix <awemeId>_
 ```
 
 ## Cấu hình liên quan
 
 | Ở đâu | Gì |
 |---|---|
-| `.env` | `GEMINI_API_KEY`, `GEMINI_MODEL` (bước 5, 8); `SCENE_MAX_S`, `SCENE_PART_S`, `SCENE_TRIM_S` (bước 3); `REORDER_TARGET_VIDEOS`, `TARGET_VIDEO_S`, `REORDER_MAX_SCENE_USES`, `REORDER_MAX_SHARED_PERCENT`, `REORDER_MAX_SHARED_RUN_S`, `REORDER_SOURCE_RUN_TARGET_S`, `REORDER_SOURCE_RUN_MAX_S`, `REORDER_AVOID_JUMP_CUTS`, `REORDER_ONE_BLOCK_PER_SHOT`, `REORDER_MIN_VIDEOS`, `REORDER_USE_ALL_SCENES`, `REORDER_MAX_SWITCH_PERCENT`, `REORDER_KEEP_TOPICS_TOGETHER`, `REORDER_MAX_ATTEMPTS` (bước 5, chạy tay; app dùng `GEMINI_ANSWER_ATTEMPTS=1`); `GEMINI_TTS_MODEL`, `GEMINI_TTS_FALLBACK_MODEL`, `GEMINI_TTS_RPM`, `GEMINI_TTS_VOICES`, `GEMINI_TTS_ACCENT` (bước 9). Đổi `.env` thì phải tạo lại container |
-| `Dockerfile` | Alpine 3.24 (`apk`), ffmpeg, font Noto, Python 3.14, OpenCV/numpy từ `apk`, `uv`, `post_process` copy vào `/opt/post_process` |
-| `docker-compose.yml` | `./media` -> `/data/media`, `./n8n_data` -> `/home/node/.n8n` |
+| `.env` | `GEMINI_API_KEY` (chỉ khi chạy tay; app truyền key của profile hoặc key Acme), `GEMINI_MODEL` (bước 5, 8); `SCENE_MAX_S`, `SCENE_PART_S`, `SCENE_TRIM_S` (bước 3); `REORDER_TARGET_VIDEOS`, `TARGET_VIDEO_S`, `REORDER_MAX_SCENE_USES`, `REORDER_MAX_SHARED_PERCENT`, `REORDER_MAX_SHARED_RUN_S`, `REORDER_SOURCE_RUN_TARGET_S`, `REORDER_SOURCE_RUN_MAX_S`, `REORDER_AVOID_JUMP_CUTS`, `REORDER_ONE_BLOCK_PER_SHOT`, `REORDER_MIN_VIDEOS`, `REORDER_USE_ALL_SCENES`, `REORDER_MAX_SWITCH_PERCENT`, `REORDER_KEEP_TOPICS_TOGETHER`, `REORDER_MAX_ATTEMPTS` (bước 5, chạy tay; app dùng `GEMINI_ANSWER_ATTEMPTS=1`); `GEMINI_TTS_MODEL`, `GEMINI_TTS_FALLBACK_MODEL`, `GEMINI_TTS_RPM`, `GEMINI_TTS_VOICES`, `GEMINI_TTS_ACCENT` (bước 9). Đổi `.env` thì phải tạo lại container `api` |
+| Form chạy mới | Tham số trong `packages/shared/src/params.ts` (số video, thời lượng, giọng đọc, nhạc…) ghi đè `.env` cho từng run; key Gemini / Apify lấy từ profile, không từ `.env` |
+| `apps/api/Dockerfile` | Node 24 Alpine, ffmpeg, font Noto, Python + OpenCV/numpy từ `apk`, thư viện còn lại theo `uv.lock` trong `/opt/venv`, `post_process` ở `/app/post_process` |
+| `docker-compose.yml` | service `api`: `./media` -> `/data/media` |
 | Hằng số đầu mỗi script | ngưỡng quy tắc (thời lượng video, số lần dùng cảnh, kích thước caption, tốc độ đọc…) |
 
 ## Chi phí Gemini tham khảo (job 19: video gốc 51 giây, 40 cảnh)

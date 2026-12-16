@@ -1,6 +1,6 @@
 # apps/api
 
-Backend NestJS thay cho n8n: bấm Execute thì chạy lần lượt các bước trong `post_process/`, lưu lịch sử chạy
+Backend NestJS của Acme: bấm Execute thì chạy lần lượt các bước trong `post_process/`, lưu lịch sử chạy
 vào Postgres (schema `media` trên Supabase) và đẩy tiến độ realtime qua SSE.
 
 Danh sách bước và tham số form nằm ở [`packages/shared`](../../packages/shared/src) (dùng chung với giao diện web).

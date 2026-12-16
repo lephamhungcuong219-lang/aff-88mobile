@@ -6,7 +6,7 @@ Giao diện Next.js cho [apps/api](../api/README.md):
   - `/?from=<id>`: điền sẵn link và tham số của một run cũ.
   - `/?from=<id>&resume=<bước>`: chạy tiếp run đó từ bước này với tham số đã chỉnh.
 - `/runs`: lịch sử chạy, lọc theo trạng thái, cập nhật realtime.
-- `/runs/<id>`: các bước dạng canvas như n8n (trạng thái, thời gian, tiến độ), log realtime của từng bước, lỗi + gợi ý xử lý,
+- `/runs/<id>`: các bước dạng sơ đồ (trạng thái, thời gian, tiến độ), log realtime của từng bước, lỗi + gợi ý xử lý,
   video kết quả, tham số đã dùng; huỷ / chạy tiếp từ bước lỗi / chạy lại / xoá.
 
 Trình duyệt chỉ gọi `/api/*` của web; Next chuyển tiếp sang backend ở `API_URL` (mặc định `http://localhost:4000`).
