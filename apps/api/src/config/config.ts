@@ -159,7 +159,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     ffmpegThreads: count(env.FFMPEG_THREADS, 0),
     maxRuns: Math.max(1, int(env.PIPELINE_MAX_RUNS, 10)),
     slotLimits: {
-      gemini: Math.max(1, int(env.GEMINI_CONCURRENCY, 8)),
+      gemini: Math.max(1, int(env.GEMINI_CONCURRENCY, 10)),
       apify: Math.max(1, int(env.APIFY_CONCURRENCY, 4)),
       download: Math.max(1, int(env.DOWNLOAD_CONCURRENCY, 4)),
     },
