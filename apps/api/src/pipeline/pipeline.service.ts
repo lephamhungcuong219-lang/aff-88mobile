@@ -25,6 +25,7 @@ import {
   type StepKey,
   type StepProgress,
   type ErrorParams,
+  type KeyMode,
   type QueueRunDto,
   type QueueTaskDto,
   type RunQueueDto,
@@ -36,13 +37,14 @@ import { BillingService } from "../billing/billing.service.js";
 import { StorageService } from "../billing/storage.service.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { SettingsService } from "../billing/settings.service.js";
+import { GeminiUsageService } from "../billing/gemini-usage.service.js";
 import { DbService } from "../db/db.service.js";
 import { AlertsService } from "../system/alerts.service.js";
 import { AcmeKeysService, type KeyLease } from "../profiles/acme-keys.service.js";
 import { ProfilesService, type ProfileSecrets } from "../profiles/profiles.service.js";
 import { RunsRepository, type StepPatch } from "../runs/runs.repository.js";
 import { FairSlots, type SlotTask } from "./fair-slots.js";
-import { runProcess } from "./process-runner.js";
+import { runProcess, type GeminiUsageLine } from "./process-runner.js";
 import { VideoLibraryService } from "../videos/library.service.js";
 import { jobPaths, paramEnv, scriptCommand } from "./step-commands.js";
 
@@ -114,6 +116,7 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     private readonly settings: SettingsService,
     private readonly alerts: AlertsService,
     private readonly library: VideoLibraryService,
+    private readonly geminiUsage: GeminiUsageService,
   ) {
     this.concurrencyNow = config.concurrency;
     this.pools = {
@@ -525,7 +528,9 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
             const mode = salvaging ? "salvage" : resume ? "continue" : "fresh";
             outcome = await this.inSlot(task, signal, begin, async () => {
               const effective = profile?.pool ? await this.withAcmeKeys(profile, key, leases, tried, logFile) : profile;
-              return this.runStep(runId, key, { jobId, context, params, profile: effective, logFile, signal, mode });
+              // ghi số token thật của từng lần gọi Gemini, kèm key Acme đang mượn (bảng gemini_usage)
+              const usage = { keyMode: profile?.pool ? "acme" : "own", acmeKeyId: leases.get("geminiApiKey")?.id ?? null } as const;
+              return this.runStep(runId, key, { jobId, context, params, profile: effective, logFile, signal, mode, usage });
             });
             if (outcome.ok || outcome.cancelled || !profile?.pool || signal.aborted) break;
             const needed = STEP_SECRETS[key];
@@ -721,6 +726,8 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
       signal: AbortSignal;
       /** Bước Gemini: làm mới, mang theo kết quả lần trước (--continue), hay chỉ giữ video đạt (--salvage). */
       mode: "fresh" | "continue" | "salvage";
+      /** Ghi lượt dùng Gemini: run dùng key của ai, key Acme nào. */
+      usage?: { keyMode: KeyMode; acmeKeyId: number | null };
     },
   ): Promise<StepOutcome> {
     const paths = jobPaths(this.config.jobsRoot, ctx.jobId, ctx.context.awemeId);
@@ -732,6 +739,11 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     const onProgress = (progress: StepProgress) => {
       live.set({ progress });
       void this.emitStepLive(runId, key, progress);
+    };
+
+    const usageWrites: Promise<void>[] = [];
+    const onUsage = (u: GeminiUsageLine) => {
+      usageWrites.push(this.geminiUsage.record({ runId, step: key, keyMode: ctx.usage?.keyMode ?? "own", acmeKeyId: ctx.usage?.acmeKeyId ?? null, ...u }));
     };
 
     const needed = STEP_SECRETS[key];
@@ -791,7 +803,9 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
         signal: ctx.signal,
         onLine,
         onProgress,
+        onUsage,
       });
+      await Promise.all(usageWrites);
       const ok = result.exitCode === 0 && !result.cancelled;
       return {
         ok,

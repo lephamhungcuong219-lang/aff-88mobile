@@ -11,6 +11,7 @@ import { AuthService } from "./auth/auth.service.js";
 import { BillingController, PaymentsController } from "./billing/billing.controller.js";
 import { BillingService } from "./billing/billing.service.js";
 import { SettingsService } from "./billing/settings.service.js";
+import { GeminiUsageService } from "./billing/gemini-usage.service.js";
 import { StorageService } from "./billing/storage.service.js";
 import { APP_CONFIG, loadConfig } from "./config/config.js";
 import { DbService } from "./db/db.service.js";
@@ -51,6 +52,7 @@ import { VideosService } from "./videos/videos.service.js";
     AcmeKeysService,
     ApifyService,
     SettingsService,
+    GeminiUsageService,
     StorageService,
     BillingService,
     AuthService,

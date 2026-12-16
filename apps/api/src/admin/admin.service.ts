@@ -57,7 +57,7 @@ export class AdminService {
     const settings = await this.settings.get();
     return {
       counts: Object.fromEntries(Object.entries(counts ?? {}).map(([k, v]) => [k, Number(v ?? 0)])),
-      acme: { costThisMonth: await this.settings.acmeCostThisMonth(), busy: await this.settings.acmeKeysBusy(), ...settings },
+      acme: { costThisMonth: await this.settings.acmeCostBreakdown(), busy: await this.settings.acmeKeysBusy(), ...settings },
     };
   }
 

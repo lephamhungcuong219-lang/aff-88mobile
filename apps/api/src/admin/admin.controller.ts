@@ -20,10 +20,11 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
-import { storagePlan, type RunStatus, type StoragePlanId } from "@media/shared";
+import { isGeminiPrice, storagePlan, type GeminiPrices, type RunStatus, type StoragePlanId } from "@media/shared";
 import { AuthService } from "../auth/auth.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { MAX_PIPELINE_CONCURRENCY, SettingsService } from "../billing/settings.service.js";
+import { GeminiUsageService } from "../billing/gemini-usage.service.js";
 import { clearCookie, clientIp, intOrNull, obj, setCookie } from "../common/http.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { AcmeKeysService } from "../profiles/acme-keys.service.js";
@@ -108,6 +109,7 @@ export class AdminController {
     private readonly settings: SettingsService,
     private readonly profiles: ProfilesService,
     private readonly acmeKeys: AcmeKeysService,
+    private readonly geminiUsage: GeminiUsageService,
     private readonly runs: RunsService,
     private readonly runsRepo: RunsRepository,
     private readonly retention: RetentionService,
@@ -501,11 +503,30 @@ export class AdminController {
     return this.settings.get();
   }
 
-  /** Body: { acmeMonthlyCap?, acmeKeysPaused?, pipelineConcurrency? (số, 0 = tạm dừng; null = theo server) }. */
+  /**
+   * Body: { acmeMonthlyCap?, acmeKeysPaused?, pipelineConcurrency? (số, 0 = tạm dừng; null = theo server),
+   *   geminiPrices? ({ model: { input, output, cachedInput? } } USD / 1 triệu token: thay cả bảng), usdVnd? }.
+   */
   @Put("settings")
   async putSettings(@Body() raw: unknown, @Req() req: Request) {
     const body = obj(raw);
-    const patch: { acmeMonthlyCap?: number; acmeKeysPaused?: boolean; pipelineConcurrency?: number | null } = {};
+    const patch: { acmeMonthlyCap?: number; acmeKeysPaused?: boolean; pipelineConcurrency?: number | null; geminiPrices?: GeminiPrices; usdVnd?: number } = {};
+    if (body.usdVnd !== undefined) {
+      const rate = intOrNull(body.usdVnd);
+      if (rate === null || rate <= 0) throw new BadRequestException("usdVnd phải là số nguyên > 0");
+      patch.usdVnd = rate;
+    }
+    if (body.geminiPrices !== undefined) {
+      const raw = body.geminiPrices;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new BadRequestException("geminiPrices phải là object { model: giá }");
+      const prices: GeminiPrices = {};
+      for (const [model, price] of Object.entries(raw)) {
+        const name = model.trim();
+        if (!/^[\w.\-]{1,100}$/.test(name) || !isGeminiPrice(price)) throw new BadRequestException(`Giá của model "${model}" không hợp lệ`);
+        prices[name] = { input: price.input, output: price.output, ...(price.cachedInput !== undefined ? { cachedInput: price.cachedInput } : {}) };
+      }
+      patch.geminiPrices = prices;
+    }
     if (body.pipelineConcurrency !== undefined) {
       const n = body.pipelineConcurrency === null ? null : intOrNull(body.pipelineConcurrency);
       if (body.pipelineConcurrency !== null && (n === null || n < 0 || n > MAX_PIPELINE_CONCURRENCY)) {
@@ -524,6 +545,13 @@ export class AdminController {
     // có thể vừa tăng số run chạy cùng lúc: chạy thêm run đang chờ ngay
     if (patch.pipelineConcurrency !== undefined) this.pipeline.enqueue();
     return settings;
+  }
+
+  /** Lượt dùng Gemini đo thật: `?days=30` (1–366). */
+  @Get("gemini-usage")
+  geminiUsageReport(@Query("days") days?: string) {
+    const n = intOrNull(days ?? "30");
+    return this.geminiUsage.report(n === null ? 30 : Math.min(Math.max(n, 1), 366));
   }
 
   // ----- Vận hành: hàng đợi, máy chủ, sự kiện hệ thống -----

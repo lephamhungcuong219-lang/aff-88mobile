@@ -93,7 +93,7 @@ describe("theo dõi lỗi và cảnh báo", () => {
     await monitor.check();
     const s = await admin.get("/api/acmeemca/kratos/overview");
     const kinds = (await api.sql<{ kind: string }[]>`select kind from system_events where resolved_at is null`).map((r) => r.kind);
-    if (s.body.acme.costThisMonth >= 1) assert.ok(kinds.includes("acme.cap"), kinds.join(","));
+    if (s.body.acme.costThisMonth.total >= 1) assert.ok(kinds.includes("acme.cap"), kinds.join(","));
     else assert.ok(!kinds.includes("acme.cap"));
     await admin.put("/api/acmeemca/kratos/settings", { acmeMonthlyCap: 500_000 });
   });

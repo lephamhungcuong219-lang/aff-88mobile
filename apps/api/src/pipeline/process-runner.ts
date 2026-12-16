@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { createInterface } from "node:readline";
-import type { ErrorParams, StepProgress } from "@media/shared";
+import type { ErrorParams, GeminiTokens, StepProgress } from "@media/shared";
 
 export interface ProcessResult {
   exitCode: number | null;
@@ -26,6 +26,12 @@ export interface RunProcessOptions {
   signal: AbortSignal;
   onLine: (line: string, stream: "stdout" | "stderr") => void;
   onProgress: (progress: StepProgress) => void;
+  /** Mỗi lần gọi Gemini có câu trả lời (dòng `gemini_usage:` của post_process/gemini_usage.py). */
+  onUsage?: (usage: GeminiUsageLine) => void;
+}
+
+export interface GeminiUsageLine extends GeminiTokens {
+  model: string;
 }
 
 /**
@@ -38,6 +44,8 @@ const ERROR_LINE = /\] (E_[A-Z_]+):\s*(.*)$/;
 const ERROR_DATA = /^error:(E_[A-Z_]+)(?:\s+(\{.*\}))?$/;
 /** post_process/continuation.py: `salvage:{"good": 2, "total": 4}`. */
 const SALVAGE_LINE = /^salvage:(\{.*\})$/;
+/** post_process/gemini_usage.py: `gemini_usage:{"model": "...", "input": 1, "cached": 0, "output": 2, "thoughts": 0}`. */
+const USAGE_LINE = /^gemini_usage:(\{.*\})$/;
 const TAIL_LINES = 20;
 
 /**
@@ -88,6 +96,12 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
               total: Number(progress[2] ?? 0),
               text: progress[3]?.trim() || null,
             });
+            return;
+          }
+          const usage = USAGE_LINE.exec(line);
+          if (usage) {
+            const u = parseUsage(usage[1]!);
+            if (u) options.onUsage?.(u);
             return;
           }
           const kept = SALVAGE_LINE.exec(line);
@@ -160,6 +174,20 @@ function parseParams(raw: string | undefined): ErrorParams | null {
       else if (typeof v === "string") out[k] = v.slice(0, 200);
     }
     return Object.keys(out).length ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Dòng `gemini_usage:`: model (chuỗi) và số token (số nguyên không âm; thiếu thì 0). */
+export function parseUsage(raw: string): GeminiUsageLine | null {
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+    const o = v as Record<string, unknown>;
+    if (typeof o.model !== "string" || !o.model.trim()) return null;
+    const n = (x: unknown) => (typeof x === "number" && Number.isInteger(x) && x > 0 ? x : 0);
+    return { model: o.model.trim().slice(0, 100), input: n(o.input), cached: n(o.cached), output: n(o.output), thoughts: n(o.thoughts) };
   } catch {
     return null;
   }

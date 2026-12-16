@@ -92,7 +92,11 @@ export class MonitorService implements OnApplicationBootstrap, OnModuleDestroy {
         "Server này không giữ được hàng đợi (có server khác đang chạy run?): run mới có thể không được xử lý");
 
       const s = await this.settings.get();
-      const cost = await this.settings.acmeCostThisMonth();
+      const breakdown = await this.settings.acmeCostBreakdown();
+      const cost = breakdown.total;
+      await flag(breakdown.unpriced.length > 0, "gemini.unpriced", "warn",
+        `Model Gemini chưa có giá: ${breakdown.unpriced.join(", ")}. Chi phí của chúng chưa tính vào trần key Acme: nhập giá ở trang admin (Chi phí AI)`,
+        { models: breakdown.unpriced });
       const cap = s.acmeMonthlyCap;
       await flag(cap > 0 && cost >= cap, "acme.cap", "error",
         `Chi phí AI key Acme tháng này ${cost.toLocaleString("vi-VN")}đ đã chạm trần ${cap.toLocaleString("vi-VN")}đ: người dùng không chạy được bằng key Acme (kể cả video miễn phí) tới khi nâng trần`,

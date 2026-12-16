@@ -412,4 +412,23 @@ export const MIGRATIONS: string[] = [
   order by context->>'awemeId', created_at;
   update runs set aweme_id = context->>'awemeId' where context->>'awemeId' ~ '^[A-Za-z0-9_-]+$';
   `,
+  // 19: lượt dùng Gemini đo thật (packages/shared gemini-usage.ts): một dòng cho mỗi lần gọi Gemini có câu trả lời,
+  // số token lấy từ dòng `gemini_usage:` của post_process. Chi phí tính lúc xem theo bảng giá trong app_settings.
+  `
+  create table gemini_usage (
+    id              bigserial primary key,
+    run_id          bigint references runs(id) on delete set null,
+    step            text not null,
+    model           text not null,
+    key_mode        text not null,
+    acme_key_id     bigint references acme_keys(id) on delete set null,
+    input_tokens    bigint not null default 0,
+    cached_tokens   bigint not null default 0,
+    output_tokens   bigint not null default 0,
+    thought_tokens  bigint not null default 0,
+    created_at      timestamptz not null default now()
+  );
+  create index gemini_usage_created_idx on gemini_usage (created_at);
+  create index gemini_usage_run_idx on gemini_usage (run_id);
+  `,
 ];
