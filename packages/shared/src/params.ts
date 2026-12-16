@@ -100,7 +100,7 @@ export const PARAMS: ParamDef[] = [
   {
     key: "REORDER_USE_ALL_SCENES", kind: "bool", group: "basic", target: { env: "REORDER_USE_ALL_SCENES" },
     label: "Dùng hết mọi cảnh", fallback: true,
-    help: "Bật: cảnh nào cũng phải xuất hiện ít nhất một lần. Tắt: chỉ chọn cảnh hay và hợp góc nội dung.",
+    help: "Bật: AI cố gắng đưa mọi cảnh vào ít nhất một video, nhưng được bỏ vài cảnh nếu cần để giữ các quy tắc khác. Tắt: chỉ chọn cảnh hay và hợp góc nội dung.",
   },
 
   // ----- Giọng đọc -----

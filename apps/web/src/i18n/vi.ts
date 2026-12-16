@@ -92,6 +92,8 @@ const vi: Dict = {
     useAllHelp: "Bật: cảnh nào cũng phải xuất hiện ít nhất một lần.",
     estimate: "Số video ước tính",
     estimateValue: (n: number) => `Khoảng ${n} video`,
+    estimateRange: (low: number, high: number) => `Khoảng ${low}–${high} video`,
+    estimateFromRuns: "Theo các lần chạy thành công của video này",
     originalDuration: "Thời lượng video gốc (giây)",
     useN: (n: number) => `Dùng ${n}`,
     community: {
@@ -186,10 +188,16 @@ const vi: Dict = {
     ownNote: (price: string) => `${price} / video + phí AI của bạn`,
     freeTitle: (left: number, total: number) => `Tuần đầu: còn ${left}/${total} video miễn phí`,
     freeBody: (date: string) => `Lần chạy này dùng key của Acme và không mất phí. Video miễn phí hết hạn ngày ${date}.`,
+    freePartBody: (free: number, price: string, date: string) =>
+      `${free} video đầu miễn phí, các video sau tính ${price} mỗi video. Video miễn phí hết hạn ngày ${date}.`,
     estimated: "Chi phí ước tính",
-    freeEstimate: (n: number, left: number) => `~${n} video · còn ${left} video miễn phí tuần này`,
-    paidEstimate: (n: number, price: string) => `~${n} video × ${price} · chỉ tính video hoàn tất`,
-    shortEstimate: (n: number, price: string, balance: string) => `~${n} video × ${price} · số dư ${balance}`,
+    /** Số video của lần chạy theo tối thiểu–tối đa: "4", "4–5", "tối đa 10" (AI tự quyết). */
+    videoCount: (low: number, high: number, auto: boolean) => (auto ? `tối đa ${high}` : low === high ? `${high}` : `${low}–${high}`),
+    freeEstimate: (count: string, left: number) => `${count} video · còn ${left} video miễn phí tuần này`,
+    paidEstimate: (count: string, price: string) => `${count} video × ${price} · chỉ tính video hoàn tất`,
+    partEstimate: (count: string, free: number, paid: string, price: string) =>
+      `${count} video: ${free} miễn phí + ${paid} × ${price} · chỉ tính video hoàn tất`,
+    shortEstimate: (count: string, price: string, balance: string) => `${count} video × ${price} · số dư ${balance}`,
     notEnoughTitle: "Không đủ credit",
     notEnoughBody: (need: string, own: string) => `Nạp thêm ít nhất ${need}, hoặc chuyển sang key của bạn (${own} / video).`,
     notEnoughOwnBody: (need: string) => `Nạp thêm ít nhất ${need}.`,
@@ -322,6 +330,8 @@ const vi: Dict = {
     estCharge: "Phí ước tính",
     upTo: (v: string) => `Tối đa ${v}`,
     chargedAtEnd: "Chỉ trừ khi lần chạy hoàn tất",
+    planned: (n: number, free: number, price: string) =>
+      `${n} video theo kế hoạch${free ? ` (${free} miễn phí)` : ` × ${price}`} · chỉ tính video làm xong`,
     charge: "Phí",
     charged: "Đã trừ",
     failedFree: "Lần chạy lỗi không mất phí",

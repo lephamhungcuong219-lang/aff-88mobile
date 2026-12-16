@@ -11,7 +11,7 @@ import { acceptFirstRun, markGuideSeen, refreshAccount, setPreferredKeys, useAcc
 import { FREE_VIDEOS_FIRST_WEEK, money, PRICE_ACME_KEYS, PRICE_OWN_KEYS, WEEKLY_FREE_CREDIT } from "@/lib/pricing";
 import { GuideTour, type GuideStep } from "./GuideTour";
 import { ArrowRightIcon, SlidersIcon } from "./icons";
-import { costState, estimateVideos, formFromValues, labelFor, maxVideosFor, showValue, ProcessSettingsPanel, validate, valuesFromForm, type Form } from "./ProcessSettings";
+import { costState, formFromValues, labelFor, showValue, ProcessSettingsPanel, validate, valuesFromForm, type Form } from "./ProcessSettings";
 import { Checkbox, Dialog } from "./ui";
 
 const FALLBACK: ParamValues = Object.fromEntries(PARAMS.map((p) => [p.key, p.fallback]));
@@ -178,7 +178,7 @@ export function HomePage() {
       router.push("/signup");
       return;
     }
-    const cost = costState(account, keys, estimateVideos(form, Number(original)), ownKeysReady, maxVideosFor(form));
+    const cost = costState(account, keys, form, ownKeysReady);
     if (validate(form, t).length || !cost.enough || cost.missingKeys) {
       setPanelOpen(true);
       return;

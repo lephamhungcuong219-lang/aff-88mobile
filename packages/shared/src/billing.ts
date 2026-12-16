@@ -277,6 +277,11 @@ export interface RunBillingDto {
   freeVideos: number;
   /** Lượt miễn phí tuần đầu đang giữ chỗ (run chưa xong). */
   freeVideosHeld: number;
+  /**
+   * Số video Gemini đã lên kế hoạch (sau bước "Nấu các cảnh"; giảm nếu bước lời thoại / đọc thoại bỏ bớt video).
+   * null: chưa có kế hoạch. Phí cuối vẫn tính theo số video làm xong thật, nên đây là mức tối đa sát thực tế.
+   */
+  plannedVideos: number | null;
   refunded: number;
   /** Video final được giữ tới lúc này (null: run chưa xong hoặc chưa thành công). */
   keptUntil: string | null;

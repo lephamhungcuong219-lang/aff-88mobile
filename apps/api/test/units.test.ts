@@ -3,9 +3,9 @@ import { mkdirSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { PARAMS, STEPS, paramSignature, parseAwemeId, type ParamValues, type StepKey } from "@media/shared";
+import { PARAMS, STEPS, lighterParams, paramSignature, parseAwemeId, type ParamValues, type StepKey } from "@media/shared";
 import { bestSuggestion, isFitFailure, scoreCombos } from "../src/videos/suggestions.js";
-import { parseReport } from "../src/runs/final-report.js";
+import { parseReport, reportDurations } from "../src/runs/final-report.js";
 import { cleanableEntries, removeAll, sizeOf } from "../src/runs/job-files.js";
 import { jobPaths, paramEnv, scriptCommand } from "../src/pipeline/step-commands.js";
 
@@ -62,6 +62,17 @@ describe("đọc báo cáo stats.txt (final-report)", () => {
   it("văn bản không có khối VIDEO: không có video", () => {
     assert.deepEqual(parseReport(""), []);
     assert.deepEqual(parseReport("chỉ có chữ"), []);
+  });
+});
+
+describe("thời lượng từng video trong báo cáo (reportDurations)", () => {
+  const block = (n: number, duration: string) => [LINE, `VIDEO ${n}`, LINE, `File: 7400_video_${n}.mp4`, `Thời lượng: ${duration}`, ""];
+  it("đọc số giây kiểu Việt của mọi video, theo thứ tự", () => {
+    assert.deepEqual(reportDurations(["Báo cáo", ...block(1, "15,03 giây, 8 cảnh"), ...block(2, "20 giây")].join("\n")), [15.03, 20]);
+  });
+  it("thiếu thời lượng của một video, hoặc không có video: null", () => {
+    assert.equal(reportDurations([...block(1, "15 giây"), ...block(2, "")].join("\n")), null);
+    assert.equal(reportDurations("Báo cáo trống"), null);
   });
 });
 
@@ -215,6 +226,19 @@ describe("video gốc: awemeId từ link, chấm điểm bộ tham số (videos/
     assert.equal(paramSignature({ ...A1, GEMINI_TTS_VOICES: "x" }), paramSignature(A1));
   });
 
+  it("tổng số giây nội dung của các run (thời lượng thật từng video) đi kèm gợi ý", () => {
+    const A = { TARGET_VIDEO_S: 20, TARGET_VIDEO_MIN_S: 15 };
+    const combos = scoreCombos([
+      { ...run(A, "success", 5, { videos: 5 }), durations: [15, 15, 15.2, 16, 20] },
+      { ...run(A, "success", null, { videos: 4 }), durations: [17, 20, 18, 24.8] },
+      // run cũ chưa biết thời lượng: không tính vào trung bình số giây
+      { ...run(A, "success", null, { videos: 3 }), durations: [] },
+    ]);
+    assert.equal(combos[0]!.avgOutputS, 80.5, "(81,2 + 79,8) / 2");
+    assert.equal(bestSuggestion(combos)!.outputS, 80.5);
+    assert.equal(bestSuggestion(scoreCombos([run(A, "success", 5)]))!.outputS, null);
+  });
+
   it("chỉ gợi ý bộ đã có run thành công và không bị chấm thấp", () => {
     assert.equal(bestSuggestion(scoreCombos([run({ TARGET_VIDEO_S: 10 }, "failed", null, { failedStep: "gemini_tts", errorCode: "E_TOO_LONG" })])), null);
     assert.equal(bestSuggestion(scoreCombos([run({ TARGET_VIDEO_S: 10 }, "success", 2)])), null);
@@ -223,3 +247,20 @@ describe("video gốc: awemeId từ link, chấm điểm bộ tham số (videos/
     assert.equal(isFitFailure({ status: "failed", failedStep: "compose_videos", errorCode: "E_FFMPEG" }), false);
   });
 });
+
+describe("cấu hình nhẹ hơn sau khi bước Gemini hết lượt (lighterParams)", () => {
+  it("số video 0 (Gemini tự quyết) giữ nguyên: ép một con số là chặt hơn chứ không nhẹ hơn", () => {
+    const { params, changed } = lighterParams({ REORDER_TARGET_VIDEOS: 0, REORDER_MIN_VIDEOS: 0, REORDER_USE_ALL_SCENES: true, REORDER_MAX_SWITCH_PERCENT: 45 }, "gemini_reorder");
+    assert.equal(params.REORDER_TARGET_VIDEOS, 0);
+    assert.equal(params.REORDER_MIN_VIDEOS, 0);
+    assert.deepEqual(changed.sort(), ["REORDER_MAX_SWITCH_PERCENT", "REORDER_USE_ALL_SCENES"]);
+  });
+
+  it("số video cụ thể: bớt 1 video, tối thiểu thành một khoảng", () => {
+    const { params } = lighterParams({ REORDER_TARGET_VIDEOS: 4, REORDER_MIN_VIDEOS: 0 }, "gemini_reorder");
+    assert.equal(params.REORDER_TARGET_VIDEOS, 3);
+    assert.equal(params.REORDER_MIN_VIDEOS, 2);
+    assert.equal(lighterParams({ REORDER_TARGET_VIDEOS: 1, REORDER_MIN_VIDEOS: 1 }, "gemini_voiceover").params.REORDER_TARGET_VIDEOS, 1);
+  });
+});
+

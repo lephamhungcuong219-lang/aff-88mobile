@@ -72,12 +72,16 @@ export function lighterParams(params: ParamValues, failedStep: StepKey | null): 
     if (next[key] !== value) next[key] = value;
   };
 
-  // Ít video hơn: rẻ hơn ở cả ba bước Gemini và dễ tách đủ góc nội dung không trùng
+  // Ít video hơn: rẻ hơn ở cả ba bước Gemini và dễ tách đủ góc nội dung không trùng. Chỉ khi người dùng đã đặt số cụ
+  // thể: 0 = Gemini tự quyết số video theo nội dung, vốn đã là cách thoáng nhất, ép một con số thì chặt hơn chứ không nhẹ hơn.
   const target = num("REORDER_TARGET_VIDEOS");
-  const lowerTarget = target && target > 1 ? target - 1 : target === 0 ? 3 : target;
-  if (lowerTarget !== null) set("REORDER_TARGET_VIDEOS", lowerTarget);
-  const min = num("REORDER_MIN_VIDEOS");
-  if (lowerTarget && min !== null) set("REORDER_MIN_VIDEOS", Math.max(1, Math.min(min || lowerTarget, lowerTarget - 1)));
+  if (target !== null && target > 1) {
+    const lowerTarget = target - 1;
+    set("REORDER_TARGET_VIDEOS", lowerTarget);
+    // tối thiểu 0 = đúng bằng tối đa: đổi thành một khoảng (ít hơn 1 video cũng được) để Gemini có chỗ xoay xở
+    const min = num("REORDER_MIN_VIDEOS");
+    if (min !== null) set("REORDER_MIN_VIDEOS", Math.max(1, Math.min(min || lowerTarget, lowerTarget - 1)));
+  }
 
   if (failedStep === "gemini_reorder") {
     set("REORDER_USE_ALL_SCENES", false);

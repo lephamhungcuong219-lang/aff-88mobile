@@ -68,6 +68,11 @@ export interface RunContext {
 export interface RunResult {
   videos: string[];
   report: string | null;
+  /**
+   * Thời lượng thật (giây) của từng video, đọc từ báo cáo stats.txt khi run xong (cùng thứ tự `videos`). Gợi ý cộng
+   * đồng dùng tổng số giây để ước tính số video với cấu hình thời lượng khác. Không có: run cũ / không đọc được báo cáo.
+   */
+  durationsS?: number[];
 }
 
 export interface RunSummaryDto {

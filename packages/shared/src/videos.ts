@@ -77,6 +77,8 @@ export interface ParamComboDto {
   users: number;
   /** Số video thành phẩm trung bình của các run thành công. */
   avgVideos: number | null;
+  /** Tổng thời lượng thật (giây) các video của một run thành công, trung bình (null: chưa biết thời lượng). */
+  avgOutputS: number | null;
   lastAt: string;
 }
 
@@ -90,6 +92,11 @@ export interface ParamSuggestionDto {
   users: number;
   /** Số video thành phẩm thường gặp với bộ này (gợi ý cho "Số video ước tính"). */
   videos: number | null;
+  /**
+   * Tổng thời lượng thật (giây) các video một run làm ra với bộ này: lượng nội dung video gốc cho ra theo các quy tắc
+   * dùng lại cảnh của bộ. Ước tính số video khi người dùng đổi thời lượng mỗi video. null: chưa biết.
+   */
+  outputS: number | null;
 }
 
 /** `GET /api/videos/lookup?url=`: video đã biết của một link, để gợi ý ở hộp thoại Cài đặt xử lý. */

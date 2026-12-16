@@ -25,6 +25,12 @@ function seconds(text: string | null | undefined): number | null {
 
 const SECTION = /^={20,}\s*\nVIDEO (\d+)\s*\n={20,}\s*$/m;
 
+/** Thời lượng (giây) của từng video trong báo cáo, theo thứ tự video; null nếu thiếu video nào. */
+export function reportDurations(text: string): number[] | null {
+  const durations = parseReport(text).map((v) => seconds(v.durationText));
+  return durations.length && durations.every((d): d is number => d !== null && d > 0) ? durations : null;
+}
+
 export function parseReport(text: string): ReportVideo[] {
   const body = text.replace(/^﻿/, "").replace(/\r\n/g, "\n");
   const videos: ReportVideo[] = [];

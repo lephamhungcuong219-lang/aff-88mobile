@@ -416,4 +416,8 @@ export const MIGRATIONS: string[] = [
   `
   alter table users add column google_sub text unique;
   `,
+  // 20: số video theo kế hoạch của Gemini (bước lên kế hoạch / lời thoại / đọc thoại xong). Khoản giữ chỗ hạ theo số này.
+  `
+  alter table runs add column planned_videos int;
+  `,
 ];

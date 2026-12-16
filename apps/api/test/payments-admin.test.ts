@@ -83,6 +83,19 @@ describe("cài đặt admin: hàng đợi", () => {
     assert.equal(log!.n, 2);
   });
 
+  it("% cảnh được bỏ sót khi dùng hết mọi cảnh: mặc định 10, kiểm tra giá trị, lưu, về mặc định", async () => {
+    const url = "/api/acmeemca/kratos/settings";
+    assert.equal((await admin.get(url)).body.unusedScenesPercent, 10);
+    for (const bad of [-1, 101, "abc", true]) {
+      assert.equal((await admin.put(url, { unusedScenesPercent: bad })).status, 400, String(bad));
+    }
+    const saved = await admin.put(url, { unusedScenesPercent: 15.5 });
+    assert.equal(saved.status, 200);
+    assert.equal(saved.body.unusedScenesPercent, 15.5);
+    assert.equal((await admin.get(url)).body.unusedScenesPercent, 15.5);
+    assert.equal((await admin.put(url, { unusedScenesPercent: null })).body.unusedScenesPercent, 10);
+  });
+
   it("gửi thử cảnh báo khi chưa cấu hình kênh: 400", async () => {
     assert.equal((await admin.post("/api/acmeemca/kratos/system/alerts/test")).status, 400);
   });

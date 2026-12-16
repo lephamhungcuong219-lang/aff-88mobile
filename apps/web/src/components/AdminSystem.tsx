@@ -41,6 +41,14 @@ export function SystemTab({ run, openUser }: { run: Runner; openUser: (id: numbe
   const [events, setEvents] = useState<SystemEventListDto | null>(null);
   const [openOnly, setOpenOnly] = useState(true);
   const [concurrency, setConcurrency] = useState<string | null>(null);
+  const [unused, setUnused] = useState<{ saved: number; draft: string } | null>(null);
+  useEffect(() => {
+    void run(() => adm<{ unusedScenesPercent: number }>("/settings")).then((d) => d && setUnused({ saved: d.unusedScenesPercent, draft: String(d.unusedScenesPercent) }));
+  }, [run]);
+  const saveUnused = (value: number | null) =>
+    void run(() => adm<{ unusedScenesPercent: number }>("/settings", json("PUT", { unusedScenesPercent: value })), "Đã lưu").then(
+      (d) => d && setUnused({ saved: d.unusedScenesPercent, draft: String(d.unusedScenesPercent) }),
+    );
 
   const load = useCallback(() => {
     void run(() => adm<SystemStatusDto>("/system")).then((d) => d && setStatus(d));
@@ -147,6 +155,42 @@ export function SystemTab({ run, openUser }: { run: Runner; openUser: (id: numbe
             )}
           </tbody>
         </table>
+      </section>
+
+      <section className="adm__card" data-testid="adm-ai-rules">
+        <h3>Quy tắc AI</h3>
+        {unused && (
+          <div className="adm__row">
+            <label>
+              Được bỏ sót cảnh khi &quot;Dùng hết mọi cảnh&quot;{" "}
+              <input
+                aria-label="Phần trăm cảnh được bỏ sót"
+                inputMode="decimal"
+                style={{ width: 64 }}
+                value={unused.draft}
+                onChange={(e) => setUnused({ ...unused, draft: e.target.value.replace(/[^\d.]/g, "") })}
+              />{" "}
+              % thời lượng video gốc
+            </label>
+            <button
+              type="button"
+              className="btn btn--sm"
+              aria-label="Lưu % cảnh được bỏ sót"
+              disabled={unused.draft === "" || Number(unused.draft) > 100 || Number(unused.draft) === unused.saved}
+              onClick={() => saveUnused(Number(unused.draft))}
+            >
+              Lưu
+            </button>
+            <button type="button" className="btn btn--sm" aria-label="% cảnh được bỏ sót về mặc định" onClick={() => saveUnused(null)}>
+              Về mặc định (10%)
+            </button>
+          </div>
+        )}
+        <p className="adm__muted">
+          &quot;Dùng hết mọi cảnh&quot; là <b>cố gắng</b> dùng hết: Gemini được dặn đưa mọi cảnh vào, nhưng được bỏ cảnh nếu đưa vào sẽ phạm quy tắc
+          khác. Kế hoạch bỏ sót cảnh có tổng thời lượng tới mức này vẫn được nhận; quá mức thì bị yêu cầu sửa. Áp dụng cho các run chạy bước
+          &quot;Nấu các cảnh&quot; sau khi lưu.
+        </p>
       </section>
 
       <section className="adm__card">

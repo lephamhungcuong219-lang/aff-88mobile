@@ -18,7 +18,8 @@ Gemini plans several output videos, each with its own angle on the product
 ORDER of scene numbers for each one. This script then checks the plan:
     - each video lasts at most MAX_VIDEO_S (target TARGET_VIDEO_S) and at least MIN_VIDEO_S
     - a scene appears at most once inside a video
-    - every scene is used in at least one video (only with REORDER_USE_ALL_SCENES=1)
+    - every scene is used in at least one video, as far as the other rules allow (only with
+      REORDER_USE_ALL_SCENES=1): scenes left out may total up to UNUSED_OK_RATIO of the source
     - a scene is used in at most MAX_SCENE_USES videos
     - two videos share at most MAX_SHARED_RATIO of the smaller one's scenes
       (variety), and every run of consecutive scenes they share lasts at most
@@ -46,7 +47,9 @@ Environment:
     REORDER_TARGET_VIDEOS  optional: make at most this many videos (see video_policy);
                      0 or empty = Gemini decides
     REORDER_MIN_VIDEOS     optional: ... and at least this many; 0 or empty = exactly the target
-    REORDER_USE_ALL_SCENES optional: 1 (default) = every scene must be used, 0 = the best ones
+    REORDER_USE_ALL_SCENES optional: 1 (default) = try to use every scene, 0 = the best ones
+    REORDER_UNUSED_OK_PERCENT    optional: with REORDER_USE_ALL_SCENES=1, scenes left out may total
+                     up to this share of the source (default 10, set by the app from the admin page)
     REORDER_MAX_SWITCH_PERCENT   optional: MAX_SWITCH_RATIO in percent, default 45; 100 = no limit
     REORDER_KEEP_TOPICS_TOGETHER optional: 1 (default) = a topic never comes back, 0 = rule off
     REORDER_MAX_ATTEMPTS         optional: ANSWER_ATTEMPTS, Gemini calls for a valid plan, default 4
@@ -150,6 +153,8 @@ MAX_SHARED_RUN_S = 3.0   # longest run of consecutive scenes (same scenes, same 
 # such a run may last. The target is asked for, the maximum is checked; 0 = no limit.
 # Coherence, from .env (see coherence_limits)
 USE_ALL_SCENES = True
+# "Cố gắng dùng mọi scene": các scene bị bỏ được tổng tới chừng này phần thời lượng video gốc (REORDER_UNUSED_OK_PERCENT).
+UNUSED_OK_RATIO = 0.10
 MAX_SWITCH_RATIO = 0.45     # joints of a video that may change the topic; 1 = no limit
 KEEP_TOPICS_TOGETHER = True
 EDGE_BLOCK_SCENES = 2       # an opening/closing block of at most this many scenes may show any topic
@@ -339,8 +344,16 @@ def switch(name: str, default: bool) -> bool:
 
 def coherence_limits() -> None:
     """USE_ALL_SCENES, MAX_SWITCH_RATIO and KEEP_TOPICS_TOGETHER from the environment (.env)."""
-    global USE_ALL_SCENES, MAX_SWITCH_RATIO, KEEP_TOPICS_TOGETHER
+    global USE_ALL_SCENES, MAX_SWITCH_RATIO, KEEP_TOPICS_TOGETHER, UNUSED_OK_RATIO
     USE_ALL_SCENES = switch("REORDER_USE_ALL_SCENES", True)
+    raw_unused = os.environ.get("REORDER_UNUSED_OK_PERCENT", "").strip()
+    try:
+        unused_percent = float(raw_unused) if raw_unused else 10.0
+    except ValueError:
+        unused_percent = -1.0
+    if not 0 <= unused_percent <= 100:
+        raise ReorderError(f"REORDER_UNUSED_OK_PERCENT must be 0-100: {raw_unused!r}")
+    UNUSED_OK_RATIO = unused_percent / 100
     KEEP_TOPICS_TOGETHER = switch("REORDER_KEEP_TOPICS_TOGETHER", True)
     raw = os.environ.get("REORDER_MAX_SWITCH_PERCENT", "").strip()
     try:
@@ -586,8 +599,13 @@ def load_scenes(scenelog: Path) -> list[dict]:
 def rule_values(scenes: list[dict], policy: dict) -> dict:
     n = len(scenes)
     if policy["cover_all"]:
-        coverage_rule = f"- MỌI scene từ 1 đến {n} phải được dùng trong ít nhất một video."
-        coverage_fix = f"mọi scene 1-{n} được dùng ít nhất một lần, "
+        total = sum(s["duration"] for s in scenes)
+        allowed = f"{UNUSED_OK_RATIO * 100:g}% thời lượng video gốc (khoảng {UNUSED_OK_RATIO * total:.1f} giây)"
+        coverage_rule = (
+            f"- CỐ GẮNG dùng mọi scene từ 1 đến {n} trong ít nhất một video. Nếu đưa một scene vào sẽ làm vi phạm quy tắc\n"
+            f"  khác (độ dài, đoạn trùng, chủ đề, giật hình...) thì được bỏ scene đó: các quy tắc khác quan trọng hơn.\n"
+            f"  Tổng thời lượng các scene bị bỏ không quá {allowed}.")
+        coverage_fix = f"cố gắng dùng mọi scene 1-{n} (được bỏ tối đa {allowed} nếu cần để giữ các quy tắc khác), "
     else:
         coverage_rule = ("- KHÔNG bắt buộc dùng hết các scene: chọn những scene hay nhất và hợp nhất cho từng góc, "
                          "bỏ scene không ăn nhập.")
@@ -969,8 +987,12 @@ def find_problems(answer: dict, scenes: list[dict], policy: dict) -> list[str]:
     uses = {n: [i for i, plan in enumerate(plans, start=1) if n in plan] for n in durations}
     unused = [n for n, where in uses.items() if not where
               and not any(uses[m] for m in (shot_of(n) or []))]  # one part used = the long shot is used
-    if unused and policy["cover_all"]:
-        problems.append(f"Scene chưa được dùng ở video nào: {unused}.")
+    left_out = sum(durations[n] for n in unused)
+    allowed = UNUSED_OK_RATIO * sum(durations.values())
+    # "cố gắng dùng hết": bỏ sót trong ngưỡng không tính là lỗi (kể cả khi còn lỗi khác, để Gemini không phải đổi
+    # cảnh qua lại giữa luật này và các luật khác)
+    if unused and policy["cover_all"] and left_out > allowed + 1e-6:
+        problems.append(f"{UNUSED_PREFIX}{unused} (tổng {left_out:.1f} giây, chỉ được bỏ tối đa {allowed:.1f} giây).")
     overused = {} if FULL_SOURCE or not MAX_SCENE_USES else {
         n: where for n, where in uses.items() if len(where) > MAX_SCENE_USES}
     for n, where in overused.items():
@@ -1186,6 +1208,17 @@ def write_json(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
+UNUSED_PREFIX = "Scene chưa được dùng ở video nào: "
+
+
+def unused_scenes(answer: dict, scenes: list[dict]) -> list[int]:
+    """Scenes no video uses (a long shot counts as used when one of its parts is)."""
+    videos = answer.get("videos") if isinstance(answer.get("videos"), list) else []
+    used = {i.get("scene_number") for v in videos if isinstance(v, dict) for i in (v.get("scenes") or []) if isinstance(i, dict)}
+    numbers = [s["scene_number"] for s in scenes]
+    return [n for n in numbers if n not in used and not any(m in used for m in (shot_of(n) or []))]
+
+
 VIDEO_REF = re.compile(r"[Vv]ideo (\d+)(?: và (\d+))?")
 VIDEO_LIST = re.compile(r"video \[([\d, ]+)\]")
 
@@ -1291,8 +1324,11 @@ def plan_videos(body: dict, scenes: list[dict], model: str, api_key: str, respon
             source.setdefault(key, "")
             source[key] = source[key] or str(answer.get(key) or "").strip()
         problems = find_problems(answer, scenes, policy)
+        unused = unused_scenes(answer, scenes) if policy["cover_all"] else []
+        if not problems and unused:
+            log(f"Plan accepted with unused scenes {unused} (up to {UNUSED_OK_RATIO:.0%} of the source may be left out)")
         if not problems:
-            record({**entry, "accepted": True, "problems": []})
+            record({**entry, "accepted": True, "problems": [], **({"unused": unused} if unused else {})})
             state_file.unlink(missing_ok=True)
             return {**answer, **source}
         log("Plan breaks the rules:\n  " + "\n  ".join(problems))
@@ -1354,7 +1390,7 @@ def main() -> int:
         log(f"Split long shots used as one block per video: {SPLIT_SHOTS or 'none'}")
         log(f"Coherence: at most {MAX_SWITCH_RATIO * 100:g}% of the joints change the topic, "
             f"topics kept together: {'yes' if KEEP_TOPICS_TOGETHER else 'no'}, "
-            f"every scene used: {'yes' if USE_ALL_SCENES else 'no'}")
+            f"every scene used: {f'try (up to {UNUSED_OK_RATIO:.0%} may be left out)' if USE_ALL_SCENES else 'no'}")
         policy = video_policy(scenes, target_videos())
         for note in policy["notes"]:
             log(f"REORDER_TARGET_VIDEOS: {note}")

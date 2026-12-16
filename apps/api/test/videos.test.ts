@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import { STEPS } from "@media/shared";
+import { APP_CONFIG, type AppConfig } from "../src/config/config.js";
 import { PipelineService } from "../src/pipeline/pipeline.service.js";
+import { jobPaths } from "../src/pipeline/step-commands.js";
 import { events, fakePostProcess, python } from "./fake-post-process.js";
 import { boot, dropSchema, DOUYIN, seedAcmeKeys, until, type Api, type Client } from "./helpers.js";
 
@@ -137,7 +139,17 @@ describe("kho video và gợi ý cấu hình", () => {
     const rate = (runId: number, userId: number, stars: number) =>
       api.sql`insert into feedback (user_id, run_id, ratings, trigger) values (${userId}, ${runId}, ${api.sql.json({ result: stars })}, 'success_prompt')`;
     // người A: bộ A1 thành công, 5 sao; người B: bộ A2 thành công nhưng 2 sao
-    await rate(await insertRun(ids[0]!, A1, "success", { videos: 2 }), ids[0]!, 5);
+    const runA1 = await insertRun(ids[0]!, A1, "success", { videos: 2 });
+    await rate(runA1, ids[0]!, 5);
+    // run A1 có từ trước khi lưu thời lượng (result không có durationsS): đọc báo cáo còn trên đĩa khi tra cứu
+    const [rowA1] = await api.sql<{ job_id: string }[]>`
+      update runs set job_id = ${`run-${runA1}-test`}, result = result || ${api.sql.json({ report: "stats.txt" })}
+      where id = ${runA1} returning job_id`;
+    const jobA1 = rowA1!.job_id;
+    const finalA1 = jobPaths(api.app.get<AppConfig>(APP_CONFIG).jobsRoot, jobA1).final;
+    mkdirSync(finalA1, { recursive: true });
+    const LINE = "=".repeat(60);
+    writeFileSync(path.join(finalA1, "stats.txt"), [1, 2].flatMap((n) => [LINE, `VIDEO ${n}`, LINE, `Thời lượng: ${n === 1 ? "17,5" : "19"} giây`, ""]).join("\n"));
     await rate(await insertRun(ids[1]!, A2, "success", { videos: 5 }), ids[1]!, 2);
 
     // người C mở hộp thoại cài đặt với link này: biết video, thời lượng, gợi ý A1 (2 video)
@@ -148,6 +160,9 @@ describe("kho video và gợi ý cấu hình", () => {
     assert.equal(look.body.durationS, 42);
     assert.equal(look.body.stored, false);
     assert.equal(look.body.suggestion.videos, 2);
+    assert.equal(look.body.suggestion.outputS, 36.5, "17,5 + 19 giây, đọc từ báo cáo của run cũ");
+    const [saved] = await api.sql<{ d: number[] }[]>`select result->'durationsS' as d from runs where id = ${runA1}`;
+    assert.deepEqual(saved!.d, [17.5, 19], "ghi lại vào run, lần sau không đọc file nữa");
     assert.equal(look.body.suggestion.params.REORDER_TARGET_VIDEOS, 2);
     assert.equal(look.body.suggestion.avgRating, 5);
     assert.equal(look.body.suggestion.params.GEMINI_TTS_VOICES, undefined, "không gợi ý giọng đọc của người khác");

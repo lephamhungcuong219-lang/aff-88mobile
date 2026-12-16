@@ -273,6 +273,29 @@ export class BillingService {
   }
 
   /**
+   * Gemini đã chốt số video (bước lên kế hoạch xong, hoặc bước lời thoại / đọc thoại bỏ bớt video): ghi lại và hạ khoản
+   * giữ chỗ theo số đó, để phần credit (và lượt miễn phí) giữ thừa dùng được ngay cho run khác. Chỉ hạ, không bao giờ
+   * tăng: kế hoạch nhiều video hơn lúc giữ chỗ (không xảy ra nếu Gemini theo đúng giới hạn) thì giữ nguyên.
+   * Run đã tính phí hoặc đã kết thúc: không làm gì. Trả về true khi có thay đổi.
+   */
+  async applyPlan(runId: number, planned: number): Promise<boolean> {
+    if (!Number.isInteger(planned) || planned < 0) return false;
+    return this.sql.begin(async (raw) => {
+      const tx = raw as unknown as Tx;
+      const [run] = await tx<
+        { status: string; key_mode: KeyMode | null; hold_amount: string; free_videos_hold: number; charged_amount: string | null; planned_videos: number | null }[]
+      >`select status, key_mode, hold_amount, free_videos_hold, charged_amount, planned_videos from runs where id = ${runId} for update`;
+      if (!run || run.charged_amount !== null || (run.status !== "running" && run.status !== "queued")) return false;
+      const videos = Math.min(planned, run.planned_videos ?? planned);
+      const freeVideos = Math.min(run.free_videos_hold, videos);
+      const amount = Math.min(Number(run.hold_amount), (videos - freeVideos) * priceFor(run.key_mode ?? "own"));
+      if (videos === run.planned_videos && amount === Number(run.hold_amount) && freeVideos === run.free_videos_hold) return false;
+      await tx`update runs set planned_videos = ${videos}, hold_amount = ${amount}, free_videos_hold = ${freeVideos} where id = ${runId}`;
+      return true;
+    }) as Promise<boolean>;
+  }
+
+  /**
    * Tính phí khi run kết thúc (gọi một lần; gọi lại không làm gì).
    * Thành công: số video thật × giá, trừ lượt miễn phí tuần đầu trước, rồi credit miễn phí, rồi credit đã nạp.
    * Lỗi / huỷ / gián đoạn: không tính phí, chỉ ghi một dòng "không tính phí" vào sổ.

@@ -18,6 +18,8 @@ export interface ScoredRun {
   errorCode: string | null;
   /** Số video thành phẩm (run thành công). */
   videos: number | null;
+  /** Thời lượng thật (giây) từng video của run thành công; null: chưa biết. */
+  durations?: number[] | null;
   /** Trung bình sao người dùng chấm cho run (feedback.ratings.result), null: chưa chấm. */
   rating: number | null;
   createdAt: Date;
@@ -62,6 +64,8 @@ export function scoreCombos(runs: ScoredRun[]): ParamComboDto[] {
     let fitFailures = 0;
     let videoSum = 0;
     let videoRuns = 0;
+    let outputSum = 0;
+    let outputRuns = 0;
     let last = 0;
     const users = new Set<string>();
     for (const r of g.runs) {
@@ -72,6 +76,10 @@ export function scoreCombos(runs: ScoredRun[]): ParamComboDto[] {
         if (r.videos !== null) {
           videoSum += r.videos;
           videoRuns += 1;
+        }
+        if (r.durations?.length) {
+          outputSum += r.durations.reduce((a, b) => a + b, 0);
+          outputRuns += 1;
         }
       }
       if (r.rating !== null) {
@@ -98,6 +106,7 @@ export function scoreCombos(runs: ScoredRun[]): ParamComboDto[] {
       fitFailures,
       users: users.size,
       avgVideos: videoRuns ? round1(videoSum / videoRuns) : null,
+      avgOutputS: outputRuns ? round1(outputSum / outputRuns) : null,
       lastAt: new Date(last).toISOString(),
     });
   }
@@ -122,5 +131,6 @@ export function bestSuggestion(combos: ParamComboDto[], exclude?: ParamValues): 
     successes: best.successes,
     users: best.users,
     videos: best.avgVideos === null ? null : Math.max(1, Math.round(best.avgVideos)),
+    outputS: best.avgOutputS,
   };
 }

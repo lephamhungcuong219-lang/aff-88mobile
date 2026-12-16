@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { createWriteStream, type WriteStream } from "node:fs";
 import { createInterface } from "node:readline";
 import type { ErrorParams, StepProgress } from "@media/shared";
@@ -63,12 +63,16 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       env: options.env,
       windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
+      // Linux/macOS: script chạy trong nhóm tiến trình riêng, để huỷ giết được cả ffmpeg con (killTree)
+      detached: process.platform !== "win32",
     });
 
+    // huỷ: giết cả cây tiến trình (script + ffmpeg / python con), chỉ kết thúc khi cả cây đã dừng,
+    // để suất CPU không được trả cho task khác trong lúc ffmpeg của run đã huỷ vẫn chạy
+    let stopped: Promise<void> = Promise.resolve();
     const onAbort = () => {
       cancelled = true;
-      child.kill("SIGTERM");
-      setTimeout(() => child.exitCode === null && child.kill("SIGKILL"), 5000).unref();
+      stopped = killTree(child);
     };
     if (options.signal.aborted) onAbort();
     else options.signal.addEventListener("abort", onAbort, { once: true });
@@ -133,7 +137,8 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       log.write(`# exit ${exitCode ?? "-"}${cancelled ? " (đã huỷ)" : ""}\n`);
       log.end();
       if (exitCode !== 0 && !errorMessage) errorMessage = tail.at(-1) ?? null;
-      resolve({ exitCode, stdout: stdout.join("\n").trim(), errorCode, errorParams, errorMessage, salvage, cancelled });
+      const result = { exitCode, stdout: stdout.join("\n").trim(), errorCode, errorParams, errorMessage, salvage, cancelled };
+      void stopped.then(() => resolve(result));
     };
 
     child.once("error", (err) => finish(null, err));
@@ -141,6 +146,52 @@ export function runProcess(options: RunProcessOptions): Promise<ProcessResult> {
       // đợi đọc hết các dòng cuối rồi mới kết thúc
       void streams.then(() => finish(code));
     });
+  });
+}
+
+/** Chờ tối đa bấy nhiêu ms sau SIGTERM rồi giết hẳn (SIGKILL). */
+const KILL_GRACE_MS = 5000;
+
+/**
+ * Giết script và mọi tiến trình con của nó (ffmpeg, python con...); xong khi không còn tiến trình nào của cây.
+ * Linux/macOS: script là trưởng nhóm tiến trình (spawn detached): SIGTERM cả nhóm, còn sống sau KILL_GRACE_MS thì SIGKILL.
+ * Windows: `taskkill /T /F` (cả cây, giết hẳn ngay).
+ */
+export function killTree(child: ChildProcess): Promise<void> {
+  const pid = child.pid;
+  if (!pid) return Promise.resolve();
+  if (process.platform === "win32") {
+    return new Promise((done) => execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, () => done()));
+  }
+  const alive = () => {
+    try {
+      process.kill(-pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const signal = (sig: NodeJS.Signals) => {
+    try {
+      process.kill(-pid, sig);
+    } catch {
+      // nhóm đã hết tiến trình
+    }
+  };
+  signal("SIGTERM");
+  return new Promise((done) => {
+    const started = Date.now();
+    let killed = false;
+    const timer = setInterval(() => {
+      // quá KILL_GRACE_MS sau SIGKILL mà vẫn "còn": chỉ còn tiến trình zombie (không ai thu dọn), thôi chờ
+      if (!alive() || Date.now() - started >= 2 * KILL_GRACE_MS) {
+        clearInterval(timer);
+        done();
+      } else if (!killed && Date.now() - started >= KILL_GRACE_MS) {
+        killed = true;
+        signal("SIGKILL");
+      }
+    }, 100);
   });
 }
 

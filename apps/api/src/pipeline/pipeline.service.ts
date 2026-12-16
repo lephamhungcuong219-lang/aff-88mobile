@@ -1,4 +1,4 @@
-import { appendFile, mkdir, readdir } from "node:fs/promises";
+import { appendFile, mkdir, readdir, readFile } from "node:fs/promises";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import { Inject, Injectable, Logger, type BeforeApplicationShutdown, type OnApplicationBootstrap } from "@nestjs/common";
@@ -45,6 +45,7 @@ import { FairSlots, type SlotTask } from "./fair-slots.js";
 import { runProcess } from "./process-runner.js";
 import { VideoLibraryService } from "../videos/library.service.js";
 import { jobPaths, paramEnv, scriptCommand } from "./step-commands.js";
+import { reportDurations } from "../runs/final-report.js";
 
 /** Ghi tiến độ / dòng log mới nhất vào DB tối đa mỗi chừng này (DB ở xa, mỗi lệnh ~vài trăm ms). */
 const PERSIST_EVERY_MS = 2000;
@@ -488,6 +489,10 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     let failed: { step: StepKey; code: string | null; params: ErrorParams | null; message: string | null } | null = null;
     let cancelled = false;
 
+    // chạy tiếp từ sau bước Gemini: kế hoạch đã có từ run trước (bước "reused"), hạ khoản giữ chỗ ngay từ đầu
+    const planned = [...steps].reverse().find((s) => PLAN_FILES[s.step_key] && (s.status === "reused" || s.status === "success"));
+    if (planned) await this.notePlan(runId, jobId, context, planned.step_key);
+
     for (const step of steps) {
       if (step.status !== "pending") continue;
       if (signal.aborted) {
@@ -572,6 +577,7 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
           this.logger.warn(`Run ${runId}: không ghi được thông tin video ${context.awemeId}: ${err.message}`);
         });
       }
+      if (outcome.ok && PLAN_FILES[key]) await this.notePlan(runId, jobId, context, key);
       if (key === "download_media" && outcome.ok && context.awemeId) {
         // vừa tải xong video chưa có trong kho: lưu vào kho cho các lần sau (lỗi thì chỉ ghi log, run vẫn chạy tiếp)
         if (!local) {
@@ -784,6 +790,8 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
           ...profileEnv(ctx.profile),
           // một lần gọi Gemini cho mỗi lần chạy bước (mỗi video), app lo việc chạy lại (retry.ts)
           GEMINI_ANSWER_ATTEMPTS: "1",
+          // "Dùng hết mọi cảnh" = cố gắng dùng hết: % thời lượng được bỏ sót (admin → Hệ thống)
+          ...(key === "gemini_reorder" ? { REORDER_UNUSED_OK_PERCENT: String((await this.settings.get()).unusedScenesPercent) } : {}),
           // chia lõi CPU giữa các run chạy cùng lúc (post_process/encoding.py)
           FFMPEG_THREADS: String(this.ffmpegThreads()),
           PYTHONPATH: this.config.postProcessRoot,
@@ -841,10 +849,12 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
   private async collectResult(jobId: string): Promise<RunResult> {
     const finalDir = jobPaths(this.config.jobsRoot, jobId).final;
     const names = await readdir(finalDir).catch(() => [] as string[]);
-    return {
-      videos: names.filter((n) => n.toLowerCase().endsWith(".mp4")).sort(),
-      report: names.includes(REPORT_FILE_NAME) ? REPORT_FILE_NAME : null,
-    };
+    const videos = names.filter((n) => n.toLowerCase().endsWith(".mp4")).sort();
+    const report = names.includes(REPORT_FILE_NAME) ? REPORT_FILE_NAME : null;
+    // thời lượng thật từng video (gợi ý cộng đồng ước tính số video theo tổng số giây)
+    const text = report ? await readFile(path.join(finalDir, report), "utf8").catch(() => null) : null;
+    const durations = text ? reportDurations(text) : null;
+    return { videos, report, ...(durations && durations.length === videos.length ? { durationsS: durations } : {}) };
   }
 
   /** Run vừa kết thúc: tính phí (hoặc nhả credit giữ chỗ) và đo lại dung lượng thư mục job. */
@@ -867,6 +877,23 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
   /** Đẩy trạng thái mới của run cho giao diện (sau khi đổi ngoài pipeline, ví dụ dọn dữ liệu). */
   notifyRunChanged(runId: number): Promise<void> {
     return this.emitRun(runId);
+  }
+
+  /**
+   * Số video trong file kết quả của bước Gemini vừa xong (kế hoạch, lời thoại, đọc thoại) → phí dự kiến và khoản giữ
+   * chỗ của run (BillingService.applyPlan). Chỉ đọc file của chính bước đó: file của bước sau có thể còn lại từ một
+   * lần chạy cũ trong cùng thư mục job. Lỗi đọc file chỉ ghi log, run vẫn chạy tiếp.
+   */
+  private async notePlan(runId: number, jobId: string, context: RunContext, key: StepKey): Promise<void> {
+    const file = PLAN_FILES[key];
+    if (!file || !context.awemeId) return;
+    try {
+      const plan = JSON.parse(await readFile(path.join(jobPaths(this.config.jobsRoot, jobId, context.awemeId).temp, file), "utf8")) as { videos?: unknown };
+      if (!Array.isArray(plan.videos)) return;
+      if (await this.billing.applyPlan(runId, plan.videos.length)) await this.emitRun(runId);
+    } catch (err) {
+      this.logger.warn(`Run ${runId}: không đọc được số video từ ${file}: ${(err as Error).message}`);
+    }
   }
 
   private async emitRun(runId: number): Promise<void> {
@@ -936,6 +963,13 @@ export const STEP_COUNT = STEPS.length;
 
 /** Lý do huỷ khi tắt server: run quay về hàng đợi thay vì bị huỷ. */
 const SHUTDOWN = Symbol("shutdown");
+
+/** File kết quả của các bước Gemini, trong <job>/temp/<awemeId>/: mảng `videos` là các video còn lại sau bước đó. */
+const PLAN_FILES: Partial<Record<StepKey, string>> = {
+  gemini_reorder: "reorder.json",
+  gemini_voiceover: "voiceover.json",
+  gemini_tts: "tts.json",
+};
 
 /** Biến môi trường cho script từ key của profile (GEMINI_API_KEY...). Key trống = "" để không lấy nhầm từ .env. */
 function profileEnv(profile: ProfileSecrets | null): Record<string, string> {

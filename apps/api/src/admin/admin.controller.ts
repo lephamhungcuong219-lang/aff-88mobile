@@ -501,11 +501,21 @@ export class AdminController {
     return this.settings.get();
   }
 
-  /** Body: { acmeMonthlyCap?, acmeKeysPaused?, pipelineConcurrency? (số, 0 = tạm dừng; null = theo server) }. */
+  /**
+   * Body: { acmeMonthlyCap?, acmeKeysPaused?, pipelineConcurrency? (số, 0 = tạm dừng; null = theo server),
+   * unusedScenesPercent? (0–100: % thời lượng video gốc kế hoạch được bỏ sót khi "Dùng hết mọi cảnh"; null = mặc định) }.
+   */
   @Put("settings")
   async putSettings(@Body() raw: unknown, @Req() req: Request) {
     const body = obj(raw);
-    const patch: { acmeMonthlyCap?: number; acmeKeysPaused?: boolean; pipelineConcurrency?: number | null } = {};
+    const patch: { acmeMonthlyCap?: number; acmeKeysPaused?: boolean; pipelineConcurrency?: number | null; unusedScenesPercent?: number | null } = {};
+    if (body.unusedScenesPercent !== undefined) {
+      const v = body.unusedScenesPercent;
+      if (v !== null && (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 100)) {
+        throw new BadRequestException("unusedScenesPercent phải là số 0–100, hoặc null");
+      }
+      patch.unusedScenesPercent = v === null ? null : Math.round(v * 10) / 10;
+    }
     if (body.pipelineConcurrency !== undefined) {
       const n = body.pipelineConcurrency === null ? null : intOrNull(body.pipelineConcurrency);
       if (body.pipelineConcurrency !== null && (n === null || n < 0 || n > MAX_PIPELINE_CONCURRENCY)) {

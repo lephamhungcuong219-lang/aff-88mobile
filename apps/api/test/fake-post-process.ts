@@ -25,6 +25,8 @@ export interface StepPlan {
   files?: boolean;
   /** compose_videos: ghi `videos` file mp4 + stats.txt vào thư mục final (tham số thứ 3). */
   videos?: number;
+  /** Bước Gemini: ghi file kết quả (reorder.json / voiceover.json / tts.json) có `planned` video, như bước thật. */
+  planned?: number;
 }
 
 /**
@@ -58,13 +60,17 @@ export function fakePostProcess(): { root: string; log: string } {
       "    if code == 0 and step == 'download_media' and plan.get('files'):",
       "        os.makedirs(sys.argv[4], exist_ok=True)",
       "        for ext in ('mp4', 'mp3'): open(os.path.join(sys.argv[4], f'{sys.argv[1]}.{ext}'), 'wb').write(ext.encode() * 50)",
+    "    if code == 0 and 'planned' in plan:",
+      "        out = sys.argv[3] if step == 'gemini_reorder' else os.path.join(os.path.dirname(sys.argv[1]), {'gemini_voiceover': 'voiceover.json', 'gemini_tts': 'tts.json'}[step])",
+      "        os.makedirs(os.path.dirname(out), exist_ok=True)",
+      "        open(out, 'w', encoding='utf-8').write(json.dumps({'videos': [{'video_index': i + 1} for i in range(plan['planned'])]}))",
     "    if code == 0 and plan.get('videos'):",
       "        final = sys.argv[3]",
       "        os.makedirs(final, exist_ok=True)",
       "        report = []",
       "        for i in range(1, plan['videos'] + 1):",
       "            open(os.path.join(final, f'7400_video_{i}.mp4'), 'wb').write(b'x' * 100)",
-      "            report += ['=' * 60, f'VIDEO {i}', '=' * 60, f'File: 7400_video_{i}.mp4', '']",
+      "            report += ['=' * 60, f'VIDEO {i}', '=' * 60, f'File: 7400_video_{i}.mp4', f'Thời lượng: {14 + i},5 giây, 6 cảnh', '']",
       "        open(os.path.join(final, 'stats.txt'), 'w', encoding='utf-8').write('\\n'.join(report))",
       "    note(f'{time.time():.3f} end {step} {job}')",
       "    print('done' if code == 0 else 'fail', flush=True)",

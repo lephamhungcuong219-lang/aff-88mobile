@@ -418,6 +418,13 @@ function Summary({ run, account, elapsed, doneCount, queue }: { run: RunDetailDt
   if (run.status === "success") {
     const amount = (billing?.charged ?? 0) - (billing?.refunded ?? 0);
     charge = { label: t.run.charged, value: money(amount), note: billing?.freeVideos && amount === 0 ? t.cost.acme : t.run.perVideo(videos, money(price)) };
+  } else if ((run.status === "running" || run.status === "queued") && billing && billing.plannedVideos !== null) {
+    // Gemini đã chốt số video: khoản giữ chỗ đã hạ theo kế hoạch (BillingService.applyPlan)
+    charge = {
+      label: t.run.estCharge,
+      value: billing.held === 0 && billing.freeVideosHeld > 0 ? t.common.free : money(billing.held),
+      note: t.run.planned(billing.plannedVideos, billing.freeVideosHeld, money(price)),
+    };
   } else if (run.status === "running" || run.status === "queued") {
     charge = {
       label: t.run.estCharge,

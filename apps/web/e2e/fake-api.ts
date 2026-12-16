@@ -53,6 +53,8 @@ export interface FakeOptions {
   termsAccepted?: boolean;
   /** Credit đã nạp (mặc định 100,000đ). */
   paid?: number;
+  /** Lượt video miễn phí tuần đầu còn lại (mặc định 0: đã qua tuần đầu). */
+  freeVideosLeft?: number;
   /** Có sẵn vài phản hồi mẫu cho trang admin (server demo). */
   seedFeedback?: boolean;
   /**
@@ -77,7 +79,7 @@ export interface FakeOptions {
 
 export const COMMUNITY_URL = "https://www.douyin.com/video/7579180268825784640";
 export const COMMUNITY_PARAMS = { REORDER_TARGET_VIDEOS: 2, REORDER_MIN_VIDEOS: 2, TARGET_VIDEO_S: 15, TARGET_VIDEO_MIN_S: 12, TARGET_VIDEO_MAX_S: 18 };
-const COMMUNITY_SUGGESTION: ParamSuggestionDto = { params: COMMUNITY_PARAMS, score: 4.3, avgRating: 4.7, ratings: 3, successes: 3, users: 3, videos: 2 };
+const COMMUNITY_SUGGESTION: ParamSuggestionDto = { params: COMMUNITY_PARAMS, score: 4.3, avgRating: 4.7, ratings: 3, successes: 3, users: 3, videos: 2, outputS: 30 };
 
 type FakeFeedback = FeedbackDto & { userId: number; context: Record<string, unknown> };
 type FakeIncident = { id: number; runId: number; kind: string; detail: Record<string, unknown>; createdAt: string; resolvedAt: string | null };
@@ -100,6 +102,8 @@ export class FakeApi {
   topups = new Map<string, TopupOrderDto>();
   packs: WalletDto["storage"]["packs"] = [];
   runs = new Map<number, FakeRun>();
+  unusedScenesPercent = 10;
+  freeVideosLeft: number;
   /** = bảng feedback */
   feedback: FakeFeedback[] = [];
   /** = bảng run_incidents */
@@ -139,6 +143,7 @@ export class FakeApi {
     this.seen = opts.welcome ? [] : [...WELCOME_GUIDES];
     this.termsAccepted = opts.termsAccepted ?? true;
     this.paid = opts.paid ?? 100_000;
+    this.freeVideosLeft = opts.freeVideosLeft ?? 0;
     this.maxActiveRuns = opts.maxActiveRuns;
     this.rateLimited = opts.rateLimited ?? false;
     if (this.paid > 0) this.addTx("topup", this.paid, { method: "vietqr" }, null);
@@ -296,10 +301,10 @@ export class FakeApi {
       balance: this.paid,
       held: 0,
       available: this.paid,
-      inFirstWeek: false,
+      inFirstWeek: this.freeVideosLeft > 0,
       firstWeekEndsAt: "2026-12-08T00:00:00.000Z",
-      freeVideosLeft: 0,
-      freeVideosTotal: 0,
+      freeVideosLeft: this.freeVideosLeft,
+      freeVideosTotal: this.freeVideosLeft > 0 ? 10 : 0,
       nextWeeklyResetAt: "2026-12-21T00:00:00.000Z",
       toppedUp: this.tx.filter((t) => t.kind === "topup").reduce((s, t) => s + t.amount, 0),
       bonusLeft: 0,
@@ -419,10 +424,12 @@ export class FakeApi {
       }
       if (sub === "/system/check") return json({ problems: [] });
       if (sub === "/system/alerts/test") return json({ sent: ["telegram"], failed: [] });
+      if (sub === "/settings" && method === "GET") return json({ acmeMonthlyCap: 500_000, acmeKeysPaused: false, pipelineConcurrency: this.concurrency, unusedScenesPercent: this.unusedScenesPercent });
       if (sub === "/settings" && method === "PUT") {
         this.adminWrites.push({ path: sub, body: b });
         if (b.pipelineConcurrency !== undefined) this.concurrency = b.pipelineConcurrency as number | null;
-        return json({ ok: true });
+        if (b.unusedScenesPercent !== undefined) this.unusedScenesPercent = (b.unusedScenesPercent as number | null) ?? 10;
+        return json({ ok: true, unusedScenesPercent: this.unusedScenesPercent });
       }
       if ((m = sub.match(/^\/users\/(\d+)$/))) {
         if (method === "PATCH") {
@@ -757,6 +764,7 @@ function fakeRun(id: number, status: RunStatus, videos: FinalVideoDto[]): FakeRu
       chargedVideos: finished ? videos.length : null,
       freeVideos: 0,
       freeVideosHeld: 0,
+      plannedVideos: null,
       refunded: 0,
       keptUntil: status === "success" ? "2026-12-30T00:00:00.000Z" : null,
       partsKeptUntil: null,

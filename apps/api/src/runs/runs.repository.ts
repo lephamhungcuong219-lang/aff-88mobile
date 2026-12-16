@@ -55,6 +55,8 @@ interface RunRow {
   key_mode: KeyMode | null;
   hold_amount: string;
   free_videos_hold: number;
+  /** Số video theo kế hoạch của Gemini; null: chưa qua bước lên kế hoạch. */
+  planned_videos: number | null;
   charged_amount: string | null;
   charged_videos: number | null;
   charged_free_videos: number;
@@ -427,6 +429,7 @@ export class RunsRepository {
       chargedVideos: row.charged_videos,
       freeVideos: row.charged_free_videos,
       freeVideosHeld: row.free_videos_hold,
+      plannedVideos: row.planned_videos,
       refunded: Number(row.refunded_amount),
       keptUntil: iso(RunsRepository.keptUntil(row)),
       partsKeptUntil: iso(RunsRepository.partsKeptUntil(row)),

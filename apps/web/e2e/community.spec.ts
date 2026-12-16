@@ -1,4 +1,4 @@
-import { COMMUNITY_URL } from "./fake-api.ts";
+import { COMMUNITY_PARAMS, COMMUNITY_URL } from "./fake-api.ts";
 import { expect, test } from "./support.ts";
 
 /**
@@ -26,6 +26,44 @@ test.describe("Gợi ý cấu hình từ cộng đồng", () => {
     await expect(page.locator("#f-TARGET_VIDEO_MAX_S")).toHaveValue("18");
     await expect(hint.getByRole("button", { name: "Đã áp dụng cấu hình" })).toBeDisabled();
     await expect(page.getByText("Khoảng 2 video")).toBeVisible();
+  });
+
+  test("số video ước tính theo các run thật của video: cùng quy tắc thì theo số giây nội dung, khác quy tắc thì không dùng", async ({ page, api }) => {
+    // như video 55 giây: các run thật (Gemini tự quyết số video, mỗi video 15–25 giây, mục tiêu 20) ra 5 video
+    // dài 15 + 15 + 15 + 16 + 20 = 81 giây, chấm 5★
+    const v = api.videos.get(COMMUNITY_URL)!;
+    v.durationS = 55;
+    const params = { ...COMMUNITY_PARAMS, REORDER_TARGET_VIDEOS: 0, REORDER_MIN_VIDEOS: 0, TARGET_VIDEO_S: 20, TARGET_VIDEO_MIN_S: 15, TARGET_VIDEO_MAX_S: 25, REORDER_USE_ALL_SCENES: true };
+    v.suggestion = { ...v.suggestion!, params, videos: 5, outputS: 81 };
+    await page.goto("/");
+    await page.getByLabel("Bắt đầu với một link Douyin").fill(COMMUNITY_URL);
+    await page.getByRole("button", { name: "Cài đặt xử lý" }).click();
+    await expect(page.getByLabel("Thời lượng video gốc (giây)")).toHaveValue("55");
+    const fromRuns = page.getByTestId("estimate-from-runs");
+
+    // cùng thời lượng, tối đa 4: ước tính 4 (không phải 55 ÷ 20 ≈ 3), nút dùng 5 như các run thật
+    await page.getByLabel("Số video tối đa").fill("4");
+    await page.getByLabel("Số video tối thiểu").fill("3");
+    await expect(page.getByText("Khoảng 4 video")).toBeVisible();
+    await expect(fromRuns).toHaveText("Theo các lần chạy thành công của video này");
+    await page.getByRole("button", { name: "Dùng 5" }).click();
+    await expect(page.getByLabel("Số video tối đa")).toHaveValue("5");
+    await expect(page.getByText("Khoảng 5 video")).toBeVisible();
+
+    // video ngắn hơn (10–20 giây, mục tiêu 15): 81 giây nội dung → 81 ÷ 15 ≈ 5 tới 81 ÷ 10 = 8 video
+    await page.getByLabel("Số video tối đa").fill("10");
+    await page.locator("#f-TARGET_VIDEO_MIN_S").fill("10");
+    await page.locator("#f-TARGET_VIDEO_S").fill("15");
+    await page.locator("#f-TARGET_VIDEO_MAX_S").fill("20");
+    await expect(page.getByText("Khoảng 5–8 video")).toBeVisible();
+    await expect(fromRuns).toBeVisible();
+    await expect(page.getByRole("button", { name: "Dùng 8" })).toBeVisible();
+
+    // đổi quy tắc dùng cảnh: lượng nội dung khác hẳn, không dùng số liệu cũ: 55 ÷ 15 ≈ 4, nhưng không dưới số tối
+    // thiểu 5 (nút "Dùng 5" ở trên đặt cả tối đa lẫn tối thiểu)
+    await page.getByText("Dùng hết mọi cảnh", { exact: true }).click();
+    await expect(page.getByText("Khoảng 5 video")).toBeVisible();
+    await expect(fromRuns).toHaveCount(0);
   });
 
   test("link chưa từng chạy: không có gợi ý", async ({ page }) => {

@@ -1,6 +1,11 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import type { AdminVideoDetailDto, AdminVideoDto, ParamComboDto, ParamSuggestionDto, ParamValues, StepKey, VideoLookupDto } from "@media/shared";
+import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { DbService } from "../db/db.service.js";
+import { jobPaths } from "../pipeline/step-commands.js";
+import { reportDurations } from "../runs/final-report.js";
 import { RunsRepository } from "../runs/runs.repository.js";
 import { VideoLibraryService, type VideoRow } from "./library.service.js";
 import { bestSuggestion, scoreCombos, type ScoredRun } from "./suggestions.js";
@@ -15,6 +20,7 @@ const RUNS_PER_VIDEO = 500;
 @Injectable()
 export class VideosService {
   constructor(
+    @Inject(APP_CONFIG) private readonly config: AppConfig,
     private readonly db: DbService,
     private readonly runs: RunsRepository,
     private readonly library: VideoLibraryService,
@@ -27,15 +33,24 @@ export class VideosService {
   /** Các run đã xong của video, kèm sao người dùng chấm (mọi phản hồi có ratings.result của run đó). */
   private async scoredRuns(awemeId: string): Promise<ScoredRun[]> {
     const rows = await this.sql<
-      { user_id: string | null; params: ParamValues; status: string; failed_step: StepKey | null; error_code: string | null; videos: number | null; rating: string | null; created_at: Date }[]
+      {
+        id: string; user_id: string | null; params: ParamValues; status: string; failed_step: StepKey | null; error_code: string | null;
+        videos: number | null; durations: number[] | null; job_id: string | null; report: string | null; rating: string | null; created_at: Date;
+      }[]
     >`
-      select r.user_id, r.params, r.status, r.failed_step, r.error_code, r.created_at,
+      select r.id, r.user_id, r.params, r.status, r.failed_step, r.error_code, r.created_at, r.job_id,
+        r.result->'durationsS' as durations, r.result->>'report' as report,
         case when r.status = 'success' then coalesce(r.charged_videos, jsonb_array_length(coalesce(r.result->'videos', '[]'::jsonb))) end as videos,
         (select avg((f.ratings->>'result')::numeric) from feedback f
           where f.run_id = r.id and jsonb_typeof(f.ratings->'result') = 'number') as rating
       from runs r
       where r.aweme_id = ${awemeId} and r.status in ('success', 'failed')
       order by r.id desc limit ${RUNS_PER_VIDEO}`;
+    // run thành công trước khi có durationsS: đọc thời lượng từ báo cáo (nếu còn file) và ghi lại, chỉ một lần
+    for (const r of rows) {
+      if (r.status !== "success" || r.durations || !r.report || !r.job_id) continue;
+      r.durations = await this.backfillDurations(Number(r.id), r.job_id, r.report);
+    }
     return rows.map((r) => ({
       userId: r.user_id === null ? null : Number(r.user_id),
       params: r.params ?? {},
@@ -43,9 +58,18 @@ export class VideosService {
       failedStep: r.failed_step,
       errorCode: r.error_code,
       videos: r.videos === null ? null : Number(r.videos),
+      durations: r.durations,
       rating: r.rating === null ? null : Number(r.rating),
       createdAt: r.created_at,
     }));
+  }
+
+  private async backfillDurations(runId: number, jobId: string, report: string): Promise<number[] | null> {
+    const text = await readFile(path.join(jobPaths(this.config.jobsRoot, jobId).final, report), "utf8").catch(() => null);
+    const durations = text ? reportDurations(text) : null;
+    // không đọc được: ghi mảng rỗng để không đọc lại file mỗi lần tra cứu
+    await this.sql`update runs set result = jsonb_set(result, '{durationsS}', ${this.sql.json(durations ?? [])}) where id = ${runId}`;
+    return durations;
   }
 
   async combos(awemeId: string): Promise<ParamComboDto[]> {

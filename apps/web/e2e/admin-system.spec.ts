@@ -36,6 +36,27 @@ test.describe("Admin: Hệ thống", () => {
     expect(api.adminWrites.map((w) => w.body)).toEqual([{ pipelineConcurrency: 3 }, { pipelineConcurrency: 0 }, { pipelineConcurrency: null }]);
   });
 
+  test("quy tắc AI: đổi % cảnh được bỏ sót khi dùng hết mọi cảnh, về mặc định", async ({ page, api }) => {
+    await page.goto("/acmeemca/kratos#system");
+    const card = page.getByTestId("adm-ai-rules");
+    await expect(card).toContainText("cố gắng dùng hết");
+    const input = card.getByLabel("Phần trăm cảnh được bỏ sót");
+    await expect(input).toHaveValue("10");
+    const save = card.getByRole("button", { name: "Lưu % cảnh được bỏ sót" });
+    await expect(save).toBeDisabled();
+    await input.fill("150");
+    await expect(save).toBeDisabled();
+    await input.fill("15");
+    await save.click();
+    await expect(page.getByText("Đã lưu", { exact: true })).toBeVisible();
+    expect(api.unusedScenesPercent).toBe(15);
+    await expect(save).toBeDisabled();
+
+    await card.getByRole("button", { name: "% cảnh được bỏ sót về mặc định" }).click();
+    await expect(input).toHaveValue("10");
+    expect(api.adminWrites.map((w) => w.body)).toEqual([{ unusedScenesPercent: 15 }, { unusedScenesPercent: null }]);
+  });
+
   test("sự cố hệ thống: đánh dấu đã xử lý, xem cả đã xử lý; gửi tin thử", async ({ page, api }) => {
     await page.goto("/acmeemca/kratos#system");
     const events = page.getByTestId("adm-system-events");

@@ -96,3 +96,29 @@ test.describe("Trang Run", () => {
     await expect(page).toHaveURL(/\/runs\/104\/videos/);
   });
 });
+
+test.describe("Phí ước tính của lần chạy đang chạy", () => {
+  test("trước kế hoạch: tối đa theo số video tối đa; sau khi Gemini lên kế hoạch: theo số video đã chốt", async ({ page, api }) => {
+    const charge = page.locator(".stat").filter({ hasText: "Phí ước tính" });
+    await page.goto("/runs/106");
+    await expect(charge).toContainText("Tối đa 21,000đ");
+    await expect(charge).toContainText("Chỉ trừ khi lần chạy hoàn tất");
+
+    // bước "Nấu các cảnh" xong: Gemini chốt 2 video, khoản giữ chỗ hạ còn 2 × 7,000đ
+    const billing = api.runs.get(106)!.detail.billing!;
+    billing.plannedVideos = 2;
+    billing.held = 14_000;
+    await page.reload();
+    await expect(charge).toContainText("14,000đ");
+    await expect(charge).not.toContainText("Tối đa");
+    await expect(charge).toContainText("2 video theo kế hoạch × 7,000đ · chỉ tính video làm xong");
+
+    // cả 2 video nằm trong lượt miễn phí tuần đầu
+    billing.held = 0;
+    billing.freeVideosHeld = 2;
+    await page.reload();
+    await expect(charge).toContainText("Miễn phí");
+    await expect(charge).toContainText("2 video theo kế hoạch (2 miễn phí)");
+  });
+});
+

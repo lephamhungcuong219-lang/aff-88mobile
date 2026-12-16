@@ -11,9 +11,22 @@ export interface AppSettings {
   acmeKeysPaused: boolean;
   /** Số run chạy cùng lúc (0 = tạm dừng hàng đợi). null = theo PIPELINE_CONCURRENCY của server. */
   pipelineConcurrency: number | null;
+  /**
+   * "Dùng hết mọi cảnh" là cố gắng dùng hết: kế hoạch được bỏ sót các cảnh có tổng thời lượng tới chừng này % video gốc
+   * (bước "Nấu các cảnh", REORDER_UNUSED_OK_PERCENT).
+   */
+  unusedScenesPercent: number;
 }
 
-const DEFAULTS: AppSettings = { acmeMonthlyCap: ACME_MONTHLY_CAP_DEFAULT, acmeKeysPaused: false, pipelineConcurrency: null };
+/** Mặc định của unusedScenesPercent. */
+export const UNUSED_SCENES_PERCENT_DEFAULT = 10;
+
+const DEFAULTS: AppSettings = {
+  acmeMonthlyCap: ACME_MONTHLY_CAP_DEFAULT,
+  acmeKeysPaused: false,
+  pipelineConcurrency: null,
+  unusedScenesPercent: UNUSED_SCENES_PERCENT_DEFAULT,
+};
 /** Trần an toàn cho số run chạy cùng lúc đặt từ trang admin. */
 export const MAX_PIPELINE_CONCURRENCY = 32;
 
@@ -31,6 +44,7 @@ export class SettingsService {
     for (const { key, value } of rows) {
       if (key === "acmeMonthlyCap" && typeof value === "number" && value >= 0) out.acmeMonthlyCap = value;
       if (key === "acmeKeysPaused" && typeof value === "boolean") out.acmeKeysPaused = value;
+      if (key === "unusedScenesPercent" && typeof value === "number" && value >= 0 && value <= 100) out.unusedScenesPercent = value;
       if (key === "pipelineConcurrency" && typeof value === "number" && Number.isInteger(value) && value >= 0) {
         out.pipelineConcurrency = Math.min(value, MAX_PIPELINE_CONCURRENCY);
       }
@@ -38,7 +52,7 @@ export class SettingsService {
     return out;
   }
 
-  async set(patch: Partial<AppSettings>): Promise<AppSettings> {
+  async set(patch: { [K in keyof AppSettings]?: AppSettings[K] | null }): Promise<AppSettings> {
     for (const [key, value] of Object.entries(patch)) {
       if (value === undefined) continue;
       if (value === null) {

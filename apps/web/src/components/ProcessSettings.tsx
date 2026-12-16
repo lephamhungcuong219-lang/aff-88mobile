@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { findParam, PARAMS, type EnumParam, type ParamValues, type VideoLookupDto } from "@media/shared";
+import { findParam, PARAMS, type EnumParam, type ParamSuggestionDto, type ParamValues, type VideoLookupDto } from "@media/shared";
 import { useLocale, useT } from "@/i18n/client";
 import type { Dict } from "@/i18n/en";
 import { available, balance, freeVideosLeft, firstWeekEnds, priceFor, type AccountState, type KeyMode } from "@/lib/account";
@@ -141,19 +141,79 @@ export function enumLabel(key: string, value: string, t: Dict): string {
   return value;
 }
 
-export function estimateVideos(form: Form, original: number): number {
-  const target = num(form, "TARGET_VIDEO_S") ?? 0;
-  const est = target > 0 && original > 0 ? Math.max(1, Math.round(original / target)) : 1;
-  const max = num(form, "REORDER_TARGET_VIDEOS") ?? 0;
-  return max > 0 ? Math.min(est, max) : est;
+/** Quy tắc quyết định video gốc cho ra bao nhiêu giây nội dung (dùng lại cảnh, đoạn trùng, cắt cảnh, dùng hết cảnh). */
+const RULE_KEYS = PARAMS.filter((p) => ["reuse", "source", "scenes"].includes(p.group) || p.key === "REORDER_USE_ALL_SCENES").map((p) => p.key);
+const DURATION_KEYS = ["TARGET_VIDEO_S", "TARGET_VIDEO_MIN_S", "TARGET_VIDEO_MAX_S"];
+
+export interface VideoEstimate {
+  /** Số video ước tính, trong giới hạn số video tối đa của form (dùng để tính phí). */
+  videos: number;
+  /** Ít nhất (bằng `videos` khi chỉ có một con số). */
+  low: number;
+  /** Chưa giới hạn bởi số tối đa của form: nút "Dùng N" đặt số video theo con số này. */
+  possible: number;
+  /** Theo các run thành công của chính video này (không phải phép chia thời lượng). */
+  fromRuns: boolean;
 }
 
+/**
+ * Số video ước tính.
+ * - Video đã có run thành công với CÙNG quy tắc dùng lại cảnh (RULE_KEYS), cùng thời lượng mỗi video: đúng số video
+ *   các run đó làm ra.
+ * - Cùng quy tắc, khác thời lượng: tổng số giây nội dung các run đó làm ra (thời lượng thật từng video, `outputS`)
+ *   chia cho thời lượng mới: ít nhất ≈ chia cho mục tiêu, nhiều nhất = chia cho tối thiểu (video không ngắn hơn được).
+ *   Ví dụ 81 giây nội dung, mỗi video 10–15 giây: 5–8 video.
+ * - Khác quy tắc (lượng nội dung đổi hẳn) hoặc chưa có dữ liệu: video gốc ÷ thời lượng mục tiêu (rất phỏng chừng).
+ * Luôn trong khoảng số video tối thiểu–tối đa của form: Gemini phải làm ít nhất số tối thiểu (không thì bước lỗi),
+ * nên phí dự kiến không được tính theo con số thấp hơn.
+ */
+export function estimateVideos(form: Form, original: number, suggestion?: ParamSuggestionDto | null): VideoEstimate {
+  const target = num(form, "TARGET_VIDEO_S") ?? 0;
+  const least = num(form, "TARGET_VIDEO_MIN_S") ?? 0;
+  const max = maxVideosFor(form);
+  // số video tối thiểu Gemini phải làm (đặt số tối đa thì: tối thiểu, 0 = đúng bằng tối đa): ước tính không thấp hơn
+  const minVideos = num(form, "REORDER_MIN_VIDEOS") ?? 0;
+  const fewest = Number(form.REORDER_TARGET_VIDEOS) > 0 ? (minVideos > 0 ? Math.min(minVideos, max) : max) : 1;
+  const within = (n: number) => Math.min(Math.max(n, fewest), max);
+  const result = (low: number, high: number, fromRuns: boolean): VideoEstimate => {
+    const hi = Math.min(Math.max(1, high), MAX_VIDEOS_PER_RUN);
+    const lo = Math.min(Math.max(1, low), hi);
+    return { videos: within(hi), low: within(lo), possible: hi, fromRuns };
+  };
+  if (suggestion?.videos) {
+    const theirs = formFromValues({ ...valuesFromForm(form), ...suggestion.params });
+    const same = (keys: string[]) => keys.every((k) => !(k in suggestion.params) || String(theirs[k]) === String(form[k]));
+    if (same(RULE_KEYS)) {
+      if (same(DURATION_KEYS)) return result(suggestion.videos, suggestion.videos, true);
+      if (suggestion.outputS && target > 0) {
+        const low = Math.round(suggestion.outputS / target);
+        return result(low, least > 0 ? Math.max(low, Math.floor(suggestion.outputS / least)) : low, true);
+      }
+    }
+  }
+  const est = target > 0 && original > 0 ? Math.round(original / target) : 1;
+  return result(est, est, false);
+}
+
+/**
+ * Chi phí của một lần chạy, tính thẳng từ số video tối thiểu–tối đa của form (không từ "Số video ước tính", vốn chỉ là
+ * phỏng đoán theo thời lượng). Tối đa 0 = AI tự quyết số video sau bước lên kế hoạch: chưa ước tính được, chỉ có mức
+ * trần MAX_VIDEOS_PER_RUN video. Lượt miễn phí tuần đầu (key của Acme) dùng trước.
+ */
 export interface CostState {
   keys: KeyMode;
-  videos: number;
+  /** Tối đa 0: AI tự quyết số video, chỉ biết mức trần. */
+  auto: boolean;
+  /** Ít nhất / nhiều nhất bao nhiêu video (auto: 1 / MAX_VIDEOS_PER_RUN). */
+  fewest: number;
+  most: number;
   free: boolean;
   freeLeft: number;
-  total: number;
+  /** Số video (của số nhiều nhất) dùng lượt miễn phí tuần đầu. */
+  freeVideos: number;
+  /** Phí nếu làm ra ít nhất / nhiều nhất số video. */
+  low: number;
+  high: number;
   /**
    * Credit server giữ chỗ khi tạo run: đủ cho số video tối đa (chỉ trừ đúng số video thật khi xong).
    * `enough` so với số này, giống kiểm tra ở server.
@@ -170,21 +230,28 @@ export function maxVideosFor(form: Form): number {
   return target > 0 ? Math.min(target, MAX_VIDEOS_PER_RUN) : MAX_VIDEOS_PER_RUN;
 }
 
-export function costState(account: AccountState | null, keys: KeyMode, videos: number, ownKeysReady: boolean | null, maxVideos = videos): CostState {
+export function costState(account: AccountState | null, keys: KeyMode, form: Form, ownKeysReady: boolean | null): CostState {
+  const auto = !(Number(form.REORDER_TARGET_VIDEOS) > 0);
+  const most = maxVideosFor(form);
+  const min = Number(form.REORDER_MIN_VIDEOS) || 0;
+  // tối thiểu 0 = đúng bằng tối đa
+  const fewest = auto ? 1 : min > 0 ? Math.min(min, most) : most;
   const freeLeft = account ? freeVideosLeft(account) : 0;
   const free = keys === "acme" && freeLeft > 0;
-  const paidVideos = free ? Math.max(0, videos - freeLeft) : videos;
-  const total = paidVideos * priceFor(keys);
-  const max = Math.max(maxVideos, videos);
-  const hold = (free ? Math.max(0, max - freeLeft) : max) * priceFor(keys);
+  const paid = (n: number) => (free ? Math.max(0, n - freeLeft) : n);
+  const high = paid(most) * priceFor(keys);
   return {
     keys,
-    videos,
+    auto,
+    fewest,
+    most,
     free,
     freeLeft,
-    total,
-    hold,
-    enough: !account?.wallet || available(account) >= hold,
+    freeVideos: free ? Math.min(most, freeLeft) : 0,
+    low: paid(fewest) * priceFor(keys),
+    high,
+    hold: high,
+    enough: !account?.wallet || available(account) >= high,
     missingKeys: keys === "own" && ownKeysReady === false,
   };
 }
@@ -241,12 +308,12 @@ export function ProcessSettingsPanel(props: PanelProps) {
   const suggestion = props.insight?.suggestion ?? null;
   const usingSuggestion = !!suggestion && matchesSuggestion(form, suggestion.params);
   // đang dùng đúng cấu hình cộng đồng gợi ý: số video ước tính lấy từ số video các run đó thật sự làm ra
-  const estimate = usingSuggestion && suggestion.videos ? Math.min(suggestion.videos, maxVideosFor(form)) : estimateVideos(form, Number(original));
+  const { videos: estimate, low: estimateLow, possible, fromRuns } = estimateVideos(form, Number(original), suggestion);
   const applySuggested = () => {
     if (suggestion) setForm(formFromValues({ ...valuesFromForm(form), ...suggestion.params }));
   };
   const advancedChanged = ADVANCED_KEYS.some((k) => String(form[k]) !== String(defaults[k]));
-  const cost = costState(props.account, props.keys, estimate, props.ownKeysReady, maxVideosFor(form));
+  const cost = costState(props.account, props.keys, form, props.ownKeysReady);
   const blocked = !url.trim() || props.submitting || !cost.enough || cost.missingKeys || (props.keys === "acme" && !!props.account?.acmeKeysBusy);
 
   // Esc đóng panel; Ctrl/⌘+Enter chạy
@@ -412,7 +479,8 @@ export function ProcessSettingsPanel(props: PanelProps) {
             <div className="estimate">
               <div className="estimate__col">
                 <span className="estimate__label">{p.estimate}</span>
-                <span className="estimate__value">{p.estimateValue(estimate)}</span>
+                <span className="estimate__value">{estimateLow < estimate ? p.estimateRange(estimateLow, estimate) : p.estimateValue(estimate)}</span>
+                {fromRuns && <span className="help" data-testid="estimate-from-runs">{p.estimateFromRuns}</span>}
               </div>
               <div className="estimate__col" style={{ gap: 5 }}>
                 <label className="estimate__label" htmlFor="f-original">
@@ -425,9 +493,9 @@ export function ProcessSettingsPanel(props: PanelProps) {
               <button
                 type="button"
                 className="btn"
-                onClick={() => setForm({ ...form, REORDER_TARGET_VIDEOS: String(estimate), REORDER_MIN_VIDEOS: String(estimate) })}
+                onClick={() => setForm({ ...form, REORDER_TARGET_VIDEOS: String(possible), REORDER_MIN_VIDEOS: String(possible) })}
               >
-                {p.useN(estimate)}
+                {p.useN(possible)}
               </button>
             </div>
             {props.insight?.known && (
@@ -672,6 +740,9 @@ function RunCost({ cost, account, setKeys }: { cost: CostState; account: Account
   const busy = account.acmeKeysBusy;
   const ends = firstWeekEnds(account);
   const need = Math.max(cost.hold - available(account), 0);
+  const unit = priceFor(cost.keys);
+  const price = money(unit);
+  const count = c.videoCount(cost.fewest, cost.most, cost.auto);
   return (
     <div className="runcost">
       <div className="runcost__head">
@@ -708,7 +779,7 @@ function RunCost({ cost, account, setKeys }: { cost: CostState; account: Account
       {cost.free && cost.enough && (
         <div className="callout callout--success">
           <span className="callout__title">{c.freeTitle(cost.freeLeft, FREE_VIDEOS_FIRST_WEEK)}</span>
-          <span>{c.freeBody(date(ends, locale))}</span>
+          <span>{cost.high > 0 ? c.freePartBody(cost.freeVideos, price, date(ends, locale)) : c.freeBody(date(ends, locale))}</span>
         </div>
       )}
       {!cost.enough && (
@@ -721,14 +792,24 @@ function RunCost({ cost, account, setKeys }: { cost: CostState; account: Account
         <div className="stack" style={{ gap: 2 }}>
           <span>{c.estimated}</span>
           <span>
-            {cost.free && cost.total === 0
-              ? c.freeEstimate(cost.videos, Math.max(cost.freeLeft - cost.videos, 0))
+            {cost.high === 0
+              ? c.freeEstimate(count, Math.max(cost.freeLeft - cost.most, 0))
               : !cost.enough
-                ? c.shortEstimate(cost.videos, money(priceFor(cost.keys)), money(balance(account)))
-                : c.paidEstimate(cost.videos, money(priceFor(cost.keys)))}
+                ? c.shortEstimate(count, price, money(balance(account)))
+                : cost.freeVideos > 0
+                  ? c.partEstimate(count, cost.freeVideos, c.videoCount(cost.low / unit, cost.high / unit, cost.auto), price)
+                  : c.paidEstimate(count, price)}
           </span>
         </div>
-        <span className="runcost__amount">{cost.total === 0 ? t.common.free : `~${money(cost.total)}`}</span>
+        <span className="runcost__amount">
+          {cost.high === 0
+            ? t.common.free
+            : cost.auto
+              ? t.run.upTo(money(cost.high))
+              : cost.low === cost.high
+                ? money(cost.high)
+                : `${money(cost.low)} – ${money(cost.high)}`}
+        </span>
       </div>
     </div>
   );

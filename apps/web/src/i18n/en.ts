@@ -107,6 +107,8 @@ const en = {
     useAllHelp: "When enabled, every scene must appear at least once.",
     estimate: "Estimated video count",
     estimateValue: (n: number) => `Approximately ${n} video${n === 1 ? "" : "s"}`,
+    estimateRange: (low: number, high: number) => `Approximately ${low}–${high} videos`,
+    estimateFromRuns: "Based on successful runs of this video",
     originalDuration: "Original video duration (seconds)",
     useN: (n: number) => `Use ${n}`,
     community: {
@@ -201,10 +203,16 @@ const en = {
     ownNote: (price: string) => `${price} / video + your AI cost`,
     freeTitle: (left: number, total: number) => `First week: ${left} of ${total} free videos left`,
     freeBody: (date: string) => `This run uses Acme’s keys and costs nothing. Free videos end on ${date}.`,
+    freePartBody: (free: number, price: string, date: string) =>
+      `The first ${free === 1 ? "video is" : `${free} videos are`} free; the rest cost ${price} each. Free videos end on ${date}.`,
     estimated: "Estimated cost",
-    freeEstimate: (n: number, left: number) => `~${n} video${n === 1 ? "" : "s"} · ${left} of your free videos left this week`,
-    paidEstimate: (n: number, price: string) => `~${n} video${n === 1 ? "" : "s"} × ${price} · charged only for finished videos`,
-    shortEstimate: (n: number, price: string, balance: string) => `~${n} video${n === 1 ? "" : "s"} × ${price} · balance ${balance}`,
+    /** Videos in the run from min–max: "4", "4–5", "up to 10" (AI decides). */
+    videoCount: (low: number, high: number, auto: boolean) => (auto ? `up to ${high}` : low === high ? `${high}` : `${low}–${high}`),
+    freeEstimate: (count: string, left: number) => `${count} video${count === "1" ? "" : "s"} · ${left} of your free videos left this week`,
+    paidEstimate: (count: string, price: string) => `${count} video${count === "1" ? "" : "s"} × ${price} · charged only for finished videos`,
+    partEstimate: (count: string, free: number, paid: string, price: string) =>
+      `${count} videos: ${free} free + ${paid} × ${price} · charged only for finished videos`,
+    shortEstimate: (count: string, price: string, balance: string) => `${count} video${count === "1" ? "" : "s"} × ${price} · balance ${balance}`,
     notEnoughTitle: "Not enough credit",
     notEnoughBody: (need: string, own: string) => `Top up at least ${need}, or switch to your own keys (${own} / video).`,
     notEnoughOwnBody: (need: string) => `Top up at least ${need}.`,
@@ -338,6 +346,8 @@ const en = {
     estCharge: "Estimated charge",
     upTo: (v: string) => `Up to ${v}`,
     chargedAtEnd: "Charged only when the run finishes",
+    planned: (n: number, free: number, price: string) =>
+      `${n} planned video${n === 1 ? "" : "s"}${free ? ` (${free} free)` : ` × ${price}`} · only finished videos are charged`,
     charge: "Charge",
     charged: "Charged",
     failedFree: "Failed runs are free",

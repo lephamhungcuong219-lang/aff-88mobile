@@ -305,7 +305,8 @@ quy tắc dùng lại cảnh bên dưới (chỉ cấm hai video giống hệt n
 | `REORDER_MAX_SCENE_USES` | 0 | một cảnh dùng trong tối đa bao nhiêu video (luôn bắt buộc); 0 = mọi video đầu ra |
 | `REORDER_MAX_SHARED_PERCENT` | 100 | độ đa dạng: hai video dùng chung tối đa bao nhiêu % số cảnh của video ngắn hơn; 100 = không giới hạn |
 | `REORDER_MAX_SHARED_RUN_S` | 3 | mỗi đoạn trùng giữa hai video dài tối đa bao nhiêu giây, **luôn áp dụng** dù dùng chung nhiều hay ít; 0 = không giới hạn |
-| `REORDER_USE_ALL_SCENES` | 1 | 1 = mọi cảnh phải được dùng; 0 = chọn cảnh hay và hợp góc |
+| `REORDER_USE_ALL_SCENES` | 1 | 1 = cố gắng dùng mọi cảnh; 0 = chọn cảnh hay và hợp góc |
+| `REORDER_UNUSED_OK_PERCENT` | 10 | Khi `REORDER_USE_ALL_SCENES=1`: % thời lượng video gốc được bỏ sót. App lấy từ admin (Hệ thống → Quy tắc AI) |
 | `REORDER_MAX_SWITCH_PERCENT` | 45 | mạch lạc: số chỗ nối đổi chủ đề trong một video, tối đa bao nhiêu %; 100 = không giới hạn |
 | `REORDER_KEEP_TOPICS_TOGETHER` | 1 | đã rời một chủ đề thì không quay lại, trừ cụm mở đầu/kết dài không quá 2 cảnh; 0 = tắt |
 | `REORDER_SOURCE_RUN_TARGET_S` | 2.7 | trùng với **video gốc**: Gemini được yêu cầu giữ mỗi đoạn cảnh số liền nhau (1, 2, 3…) đặt cạnh nhau dưới mức này |
@@ -323,7 +324,7 @@ Quy tắc kiểm tra (sai thì gửi lỗi lại cho Gemini trong cùng cuộc t
 - mỗi video trong khoảng cho phép ở trên (mặc định 10-20 giây, mục tiêu 15 giây);
 - trong một video mỗi cảnh xuất hiện tối đa một lần;
 - từ `REORDER_MIN_VIDEOS` đến `REORDER_TARGET_VIDEOS` video (nếu có đặt; để trống min = đúng số video);
-- mọi cảnh được dùng ít nhất một lần (chỉ khi `REORDER_USE_ALL_SCENES=1`, và trừ khi bị bỏ như trên);
+- cố gắng dùng mọi cảnh ít nhất một lần (chỉ khi `REORDER_USE_ALL_SCENES=1`, và trừ khi bị bỏ như trên). Gemini được dặn là *cố gắng*: được bỏ cảnh nếu đưa vào sẽ phạm quy tắc khác. Các cảnh bị sót dài tổng cộng không quá `REORDER_UNUSED_OK_PERCENT`% video gốc (mặc định 10, admin chỉnh ở tab Hệ thống → Quy tắc AI) thì không tính là lỗi, kể cả khi kế hoạch còn lỗi khác; log ghi các cảnh bị sót;
 - mỗi cảnh thuộc đúng một chủ đề (`topics`); từ 10 cảnh trở lên phải có ít nhất 3 chủ đề, không chủ đề nào quá 60% số cảnh;
 - số chỗ nối đổi chủ đề không quá `REORDER_MAX_SWITCH_PERCENT`%, và chủ đề đã rời thì không quay lại (`REORDER_KEEP_TOPICS_TOGETHER`);
 - mỗi cảnh dùng trong tối đa `REORDER_MAX_SCENE_USES` video;

@@ -69,3 +69,50 @@ test.describe("Thanh toán & credit", () => {
     });
   });
 });
+
+test.describe("Chi phí ước tính: tính thẳng từ số video tối thiểu–tối đa", () => {
+  const open = async (page: import("@playwright/test").Page, max: string, min: string) => {
+    await page.goto("/");
+    await page.getByLabel("Bắt đầu với một link Douyin").fill("https://www.douyin.com/video/7351234567890123456");
+    await page.getByRole("button", { name: "Cài đặt xử lý" }).click();
+    // video gốc ngắn: "Số video ước tính" (55 ÷ 20 ≈ 3) không được dùng để tính phí
+    await page.getByLabel("Thời lượng video gốc (giây)").fill("55");
+    await page.getByLabel("Số video tối đa").fill(max);
+    await page.getByLabel("Số video tối thiểu").fill(min);
+    await page.getByRole("radio", { name: /Key của Acme/ }).click();
+  };
+
+  test("tối thiểu 4, tối đa 5: 28,000đ – 35,000đ; tối thiểu 0 (= tối đa): 35,000đ; tối đa 0 (AI tự quyết): trần 10 video", async ({ page }) => {
+    await open(page, "5", "4");
+    const box = page.locator(".runcost");
+    const amount = box.locator(".runcost__amount");
+    await expect(amount).toHaveText("28,000đ – 35,000đ");
+    await expect(box).toContainText("4–5 video × 7,000đ · chỉ tính video hoàn tất");
+    await expect(page.getByText("Khoảng 4 video")).toBeVisible();
+
+    await page.getByLabel("Số video tối thiểu").fill("0");
+    await expect(amount).toHaveText("35,000đ");
+    await expect(box).toContainText("5 video × 7,000đ");
+
+    await page.getByLabel("Số video tối đa").fill("0");
+    await expect(amount).toHaveText("Tối đa 70,000đ");
+    await expect(box).toContainText("tối đa 10 video × 7,000đ");
+  });
+
+  test.describe("còn lượt miễn phí tuần đầu", () => {
+    test.use({ fake: { freeVideosLeft: 1 } });
+
+    test("còn 1 lượt: video đầu miễn phí, phần còn lại tính tiền, không ghi là miễn phí cả lần chạy", async ({ page }) => {
+      await open(page, "5", "4");
+      const box = page.locator(".runcost");
+      await expect(box).toContainText("Tuần đầu: còn 1/10 video miễn phí");
+      await expect(box).toContainText("1 video đầu miễn phí, các video sau tính 7,000đ mỗi video.");
+      await expect(box).not.toContainText("không mất phí");
+      await expect(box).toContainText("4–5 video: 1 miễn phí + 3–4 × 7,000đ · chỉ tính video hoàn tất");
+      await expect(box.locator(".runcost__amount")).toHaveText("21,000đ – 28,000đ");
+
+      await page.getByLabel("Số video tối đa").fill("0");
+      await expect(box.locator(".runcost__amount")).toHaveText("Tối đa 63,000đ");
+    });
+  });
+});
