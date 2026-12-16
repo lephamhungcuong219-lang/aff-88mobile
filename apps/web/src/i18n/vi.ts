@@ -388,7 +388,13 @@ const vi: Dict = {
       help: "Chờ hạn mức được làm mới (khoảng 14:00–15:00 giờ Việt Nam) hoặc nâng tier cho project, rồi chạy tiếp.",
     },
     E_RATE_LIMIT: { title: "Gemini vẫn giới hạn theo phút sau nhiều lần thử lại.", help: "Chạy tiếp sau ít phút." },
-    E_QUOTA: { title: "Tài khoản Apify đã hết hạn mức của tháng.", help: "Nạp thêm cho Apify hoặc dùng key khác, rồi chạy tiếp." },
+    E_QUOTA: {
+      title: (p) => (p.service === "Gemini" ? "Tài khoản Gemini đã hết credit trả trước." : "Tài khoản Apify đã hết hạn mức của tháng."),
+      help: (p) =>
+        p.service === "Gemini"
+          ? "Nạp thêm credit cho project Gemini ở AI Studio hoặc dùng key khác, rồi chạy tiếp."
+          : "Nạp thêm cho Apify hoặc dùng key khác, rồi chạy tiếp.",
+    },
     E_AUTH: {
       title: (p) => (p.secret ? `Thiếu ${secretName(p.secret, "vi")} hoặc key bị từ chối.` : "Thiếu key hoặc key bị từ chối (Gemini hoặc Apify)."),
       help: "Kiểm tra key ở trang Hồ sơ, rồi chạy tiếp.",

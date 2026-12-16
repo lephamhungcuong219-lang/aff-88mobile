@@ -477,6 +477,8 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     const continuing = !!parent && parent.status !== "success";
     const chain = await this.runs.chain(runId);
     const prior = await this.runs.geminiStepRuns(chain.ids.filter((id) => id !== runId));
+    // chạy tiếp run lỗi: giữ chỗ của run gốc trong hàng chờ suất (fair-slots.ts), không xếp sau mọi run mới hơn
+    const queueOrder = continuing ? Math.min(...chain.ids) : runId;
     // key của Acme đang mượn trong run này (mỗi loại một key) và các key đã lỗi trong run
     const leases = new Map<ProfileSecretKey, KeyLease>();
     const tried = new Map<ProfileSecretKey, number[]>();
@@ -500,7 +502,7 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
         await this.runs.updateStep(runId, key, { status: "running", startedAt: stepStart });
         await this.emitStep(runId, key);
       };
-      const task = { runId, userId: row.user_id ? Number(row.user_id) : null, step: key };
+      const task = { runId, userId: row.user_id ? Number(row.user_id) : null, step: key, order: queueOrder };
 
       const logFile = path.join(logsDir, `${runId}-${String(step.step_order + 1).padStart(2, "0")}-${key}.log`);
       let outcome!: StepOutcome;
@@ -673,7 +675,7 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
    * hiện "đang chờ CPU…". Bị huỷ / tắt server khi đang chờ: trả kết quả "đã huỷ" (chưa chạy gì).
    */
   private async inSlot(
-    task: { runId: number; userId: number | null; step: StepKey },
+    task: { runId: number; userId: number | null; step: StepKey; order?: number },
     signal: AbortSignal,
     begin: () => Promise<void>,
     fn: () => Promise<StepOutcome>,

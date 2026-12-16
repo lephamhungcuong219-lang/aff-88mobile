@@ -24,6 +24,7 @@ When you add a code here, add it to both en.ts and vi.ts too. Parameters are sho
     E_QUOTA_DAILY        daily request limit reached; the message ends with "retry_after=<seconds>s" when known
     E_RATE_LIMIT         per-minute limit still hit after all retries
     E_AUTH               API key missing / invalid / not allowed
+    E_QUOTA              account out of credit (HTTP 402: Gemini prepaid credit used up, Apify monthly limit)
     E_BAD_REQUEST        request refused (HTTP 400/404: wrong model name, bad input)
     E_SERVER             provider server error (HTTP 5xx) after all retries
     E_NETWORK            provider not reachable after all retries
@@ -52,6 +53,7 @@ E_DISK = "E_DISK"
 E_QUOTA_DAILY = "E_QUOTA_DAILY"
 E_RATE_LIMIT = "E_RATE_LIMIT"
 E_AUTH = "E_AUTH"
+E_QUOTA = "E_QUOTA"
 E_BAD_REQUEST = "E_BAD_REQUEST"
 E_SERVER = "E_SERVER"
 E_NETWORK = "E_NETWORK"

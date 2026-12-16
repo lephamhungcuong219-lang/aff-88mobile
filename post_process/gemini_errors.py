@@ -13,13 +13,13 @@ import re
 
 try:  # python -m post_process.<script>
     from post_process.errors import (E_AUTH, E_BAD_REQUEST, E_INPUT, E_INVALID_ANSWER, E_NETWORK, E_NO_OUTPUT,
-                                     E_QUOTA_DAILY, E_RATE_LIMIT, E_SERVER, E_TOO_LONG, E_UNEXPECTED, ScriptError,
+                                     E_QUOTA, E_QUOTA_DAILY, E_RATE_LIMIT, E_SERVER, E_TOO_LONG, E_UNEXPECTED, ScriptError,
                                      error_lines)
 except ImportError:  # python post_process/<script>.py
-    from errors import (E_AUTH, E_BAD_REQUEST, E_INPUT, E_INVALID_ANSWER, E_NETWORK, E_NO_OUTPUT, E_QUOTA_DAILY,
+    from errors import (E_AUTH, E_BAD_REQUEST, E_INPUT, E_INVALID_ANSWER, E_NETWORK, E_NO_OUTPUT, E_QUOTA, E_QUOTA_DAILY,
                         E_RATE_LIMIT, E_SERVER, E_TOO_LONG, E_UNEXPECTED, ScriptError, error_lines)
 
-__all__ = ["E_AUTH", "E_BAD_REQUEST", "E_INPUT", "E_INVALID_ANSWER", "E_NETWORK", "E_NO_OUTPUT", "E_QUOTA_DAILY",
+__all__ = ["E_AUTH", "E_BAD_REQUEST", "E_INPUT", "E_INVALID_ANSWER", "E_NETWORK", "E_NO_OUTPUT", "E_QUOTA", "E_QUOTA_DAILY",
            "E_RATE_LIMIT", "E_SERVER", "E_TOO_LONG", "E_UNEXPECTED", "GeminiError", "format_error", "http_error",
            "is_daily_quota", "parse_retry_after", "short_message"]
 
@@ -64,6 +64,9 @@ def http_error(status: int, detail: str, service: str) -> GeminiError:
             return GeminiError(f"{service}: daily limit reached: {message}{suffix}", E_QUOTA_DAILY,
                                service=service, retry_after=round(wait) if wait is not None else None)
         return GeminiError(f"{service}: rate limit still hit after retries: {message}", E_RATE_LIMIT, service=service)
+    if status == 402:
+        # prepaid credit used up (AI Studio prepay) / billing problem: another key may still have credit
+        return GeminiError(f"{service}: HTTP 402, out of credit: {message}", E_QUOTA, service=service, status=status)
     if status in (401, 403):
         return GeminiError(f"{service}: HTTP {status}: {message}", E_AUTH, service=service, status=status)
     if status >= 500:

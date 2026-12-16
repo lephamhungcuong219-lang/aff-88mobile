@@ -5,7 +5,8 @@
  * 1. đang giữ ít suất của tài nguyên này hơn (ai đang được phục vụ nhiều thì nhường);
  * 2. được cấp suất lâu nhất rồi (chưa từng được cấp thì trước): xoay vòng, mỗi người một lượt;
  * 3. task đầu hàng của người đó đến sớm hơn.
- * Trong một người: run cũ hơn trước (cho run đã chạy dở xong sớm), cùng run thì task đến trước.
+ * Trong một người: run cũ hơn trước (cho run đã chạy dở xong sớm), cùng run thì task đến trước. Run chạy tiếp sau
+ * một run lỗi giữ chỗ của run gốc (`order`), không xuống cuối hàng chỉ vì mang id mới.
  * Ví dụ 1 suất, A gửi A1 A2 A3 rồi B gửi B1: thứ tự chạy A1 B1 A2 A3. Không task nào bị bỏ đói: mỗi lượt cấp đẩy
  * người vừa được cấp xuống cuối vòng.
  *
@@ -17,6 +18,8 @@ export interface SlotMeta {
   /** null: run cũ chưa gắn tài khoản, coi như một người riêng theo run. */
   userId: number | null;
   step: string;
+  /** Thứ tự trong hàng của một người (nhỏ trước); mặc định runId. Run chạy tiếp: id run gốc của chuỗi. */
+  order?: number;
 }
 
 export interface SlotTask extends SlotMeta {
@@ -146,7 +149,8 @@ export class FairSlots {
     for (const h of this.holders.values()) held.set(owner(h), (held.get(owner(h)) ?? 0) + 1);
     const queues = new Map<string, Waiter[]>();
     for (const w of this.waiting) queues.set(owner(w), [...(queues.get(owner(w)) ?? []), w]);
-    for (const q of queues.values()) q.sort((a, b) => a.runId - b.runId || a.since - b.since || a.seq - b.seq);
+    const rank = (w: Waiter) => w.order ?? w.runId;
+    for (const q of queues.values()) q.sort((a, b) => rank(a) - rank(b) || a.runId - b.runId || a.since - b.since || a.seq - b.seq);
     const last = new Map(this.lastGrant);
     let turn = this.grants;
     const out: Waiter[] = [];

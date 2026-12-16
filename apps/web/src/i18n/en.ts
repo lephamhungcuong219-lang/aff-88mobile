@@ -408,7 +408,14 @@ const en = {
       help: "Wait until the limit resets (around 14:00–15:00 Vietnam time) or move the project to a higher tier, then resume.",
     },
     E_RATE_LIMIT: { title: "Gemini is still rate-limiting after several retries.", help: "Resume in a few minutes." },
-    E_QUOTA: { title: "The Apify account is out of credit for this month.", help: "Top up Apify or use another key, then resume." },
+    E_QUOTA: {
+      title: (p) =>
+        p.service === "Gemini" ? "The Gemini account is out of prepaid credit." : "The Apify account is out of credit for this month.",
+      help: (p) =>
+        p.service === "Gemini"
+          ? "Top up the Gemini project in AI Studio or use another key, then resume."
+          : "Top up Apify or use another key, then resume.",
+    },
     E_AUTH: {
       title: (p) => (p.secret ? `The ${secretName(p.secret, "en")} is missing or was rejected.` : "A key is missing or was rejected (Gemini or Apify)."),
       help: "Check your keys in Profile, then resume.",

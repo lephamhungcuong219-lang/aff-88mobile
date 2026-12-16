@@ -21,9 +21,10 @@ import argparse
 import re
 import shutil
 import sys
+import time
 import urllib.request
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 
 try:  # python -m post_process.download_media
     from post_process.errors import E_DOWNLOAD, E_INPUT, ScriptError, fail
@@ -42,6 +43,10 @@ HEADERS = {
 }
 TIMEOUT_S = 60
 CHUNK = 1 << 16
+# Network hiccups (DNS "Try again", reset connection, CDN 5xx) pass in seconds: wait, then try again.
+# HTTP 4xx (expired or wrong link) will not get better and fails at once.
+RETRY_WAITS_S = (2, 5, 10)
+RETRY_HTTP = {408, 425, 429, 500, 502, 503, 504}
 
 
 
@@ -55,7 +60,7 @@ def log(message: str) -> None:
     print(f"[download_media] {message}", file=sys.stderr)
 
 
-def download(url: str, target: Path) -> None:
+def download_once(url: str, target: Path) -> None:
     """Stream url to target via a .part file so failures leave no half file."""
     part = target.with_name(target.name + ".part")
     request = urllib.request.Request(url, headers=HEADERS)
@@ -71,6 +76,29 @@ def download(url: str, target: Path) -> None:
     except BaseException:
         part.unlink(missing_ok=True)
         raise
+
+
+def is_transient(error: MediaError) -> bool:
+    """A failure worth another try: network error, timeout, empty answer, CDN 5xx / 429. Not a 4xx or bad URL."""
+    cause = error.__cause__
+    if isinstance(cause, HTTPError):
+        return cause.code in RETRY_HTTP
+    if isinstance(cause, ValueError):  # malformed URL
+        return False
+    return True
+
+
+def download(url: str, target: Path, waits: tuple[float, ...] = RETRY_WAITS_S) -> None:
+    """download_once, tried again after each wait in `waits` when the failure is transient."""
+    for attempt, wait in enumerate((*waits, None), start=1):
+        try:
+            download_once(url, target)
+            return
+        except MediaError as exc:
+            if wait is None or not is_transient(exc):
+                raise
+            log(f"attempt {attempt} failed ({exc.__cause__ or exc}), trying again in {wait:g}s")
+            time.sleep(wait)
 
 
 def safe_name(value: str) -> str:

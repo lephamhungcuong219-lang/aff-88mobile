@@ -49,6 +49,21 @@ describe("FairSlots: suất tài nguyên xoay vòng theo người dùng", () => 
     assert.deepEqual(granted, ["A1", "B1", "A2", "A3"]);
   });
 
+  it("run chạy tiếp giữ chỗ của run gốc trong hàng của người đó (không xuống cuối vì id mới)", async () => {
+    const pool = new FairSlots(1, clock());
+    const { granted, ask, done } = track(pool);
+    void ask("A20", task(1, 20));
+    await flush();
+    void ask("A21", task(1, 21));
+    void ask("A22", task(1, 22));
+    // run 23 chạy tiếp run 13 (lỗi): xếp như run 13, trước 21 và 22
+    void ask("A23", { ...task(1, 23, "compose_videos"), order: 13 });
+    await flush();
+    assert.deepEqual(pool.order().map((t) => t.runId), [23, 21, 22]);
+    await done("A20");
+    assert.deepEqual(granted, ["A20", "A23"]);
+  });
+
   it("thêm suất thì task của người chưa được phục vụ chạy ngay", async () => {
     const pool = new FairSlots(1, clock());
     const { granted, ask } = track(pool);
