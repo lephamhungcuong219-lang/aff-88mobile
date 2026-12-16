@@ -60,6 +60,27 @@ test.describe("Hướng dẫn làm quen ở trang chủ", () => {
     await expect(pop(page)).toHaveCount(0);
   });
 
+  test("khung tô sáng khớp phần tử ở mọi bước, kể cả bước mở panel (panel trượt vào bằng hiệu ứng)", async ({ browser }) => {
+    const api = new FakeApi({ welcome: true });
+    const { page } = await openBrowser(browser, api);
+    await page.goto("/");
+    const anchors = ["welcome-url", "welcome-settings", "welcome-basic", "welcome-voice", "welcome-advanced", "welcome-keys", "welcome-cost", "welcome-run"];
+    for (const [i, anchor] of anchors.entries()) {
+      await expect(pop(page)).toContainText(`${i + 1}/8`);
+      // lệch giữa khung (trừ phần đệm 6px) và phần tử; trước đây khung đo lúc panel đang trượt nên lệch mãi
+      await expect
+        .poll(() =>
+          page.evaluate((a) => {
+            const s = document.querySelector(".guide__spot")!.getBoundingClientRect();
+            const t = document.querySelector(`[data-guide="${a}"]`)!.getBoundingClientRect();
+            return Math.round(Math.abs(s.left + 6 - t.left) + Math.abs(s.top + 6 - t.top) + Math.abs(s.width - 12 - t.width) + Math.abs(s.height - 12 - t.height));
+          }, anchor),
+        )
+        .toBe(0);
+      if (i < anchors.length - 1) await pop(page).getByRole("button").last().click();
+    }
+  });
+
   test("hướng dẫn chặn Esc (không đóng panel) và Ctrl+Enter (không chạy)", async ({ browser }) => {
     const api = new FakeApi({ welcome: true });
     const { page } = await openBrowser(browser, api);

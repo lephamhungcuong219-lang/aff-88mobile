@@ -56,7 +56,7 @@ export function GuideTour({
   const [boxH, setBoxH] = useState(0);
   const step = steps[at];
 
-  // đo lại vị trí phần tử khi cuộn / đổi cỡ cửa sổ / bố cục thay đổi
+  // vị trí phần tử được đo lại mỗi khung hình (xem attach bên dưới)
   const [ended, setEnded] = useState(false);
   useEffect(() => {
     if (!step && !ended && steps.length) {
@@ -80,17 +80,21 @@ export function GuideTour({
         return;
       }
       target.scrollIntoView({ block: "center", behavior: "instant" as ScrollBehavior });
-      const measure = () => setRect(target.getBoundingClientRect());
-      measure();
-      const ro = new ResizeObserver(measure);
-      ro.observe(target);
-      window.addEventListener("resize", measure);
-      window.addEventListener("scroll", measure, true);
-      cleanup = () => {
-        ro.disconnect();
-        window.removeEventListener("resize", measure);
-        window.removeEventListener("scroll", measure, true);
+      // Đo lại mỗi khung hình, không chỉ khi cuộn / đổi cỡ: phần tử có thể đang di chuyển mà không có sự kiện nào
+      // (panel Cài đặt trượt vào bằng transform lúc bước mở nó; đo một lần giữa hiệu ứng thì khung bị lệch mãi).
+      // Chỉ đổi state khi vị trí thật sự đổi, nên không render lại khi đứng yên.
+      let last = "";
+      const measure = () => {
+        const r = target.getBoundingClientRect();
+        const key = `${r.left},${r.top},${r.width},${r.height}`;
+        if (key !== last) {
+          last = key;
+          setRect(r);
+        }
+        frame = requestAnimationFrame(measure);
       };
+      measure();
+      cleanup = () => cancelAnimationFrame(frame);
     };
     attach();
     return () => {
