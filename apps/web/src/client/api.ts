@@ -27,6 +27,8 @@ import type {
   StepKey,
   StoragePlanId,
   TxQuery,
+  ParamSuggestionDto,
+  VideoLookupDto,
 } from "@media/shared";
 
 export class ApiError extends Error {
@@ -128,6 +130,10 @@ export const api = {
   storage: (id: number) => request<RunStorageDto>(`/api/runs/${id}/storage`),
   videos: (id: number) => request<FinalVideosDto>(`/api/runs/${id}/videos`),
   feedback: (id: number) => request<FeedbackDto[]>(`/api/runs/${id}/feedback`),
+  /** Link này là video nào, đã có trên Acme chưa, cấu hình được người khác chấm cao (gợi ý ở Cài đặt xử lý). */
+  videoLookup: (url: string) => request<VideoLookupDto>(`/api/videos/lookup?url=${encodeURIComponent(url)}`),
+  /** Cấu hình người khác đã chạy cùng video thành công (khác cấu hình của run này). */
+  runSuggestion: (id: number) => request<{ suggestion: ParamSuggestionDto | null }>(`/api/runs/${id}/suggestion`),
   sendFeedback: (id: number, body: CreateFeedbackRequest) => request<FeedbackDto>(`/api/runs/${id}/feedback`, post(body)),
   stepLog: async (id: number, step: StepKey): Promise<string> => {
     const res = await fetch(`/api/runs/${id}/steps/${step}/log`, { cache: "no-store" });

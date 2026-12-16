@@ -34,6 +34,7 @@ import { RunsRepository } from "../runs/runs.repository.js";
 import { RunsService } from "../runs/runs.service.js";
 import { PipelineService } from "../pipeline/pipeline.service.js";
 import { AlertsService } from "../system/alerts.service.js";
+import { VideosService } from "../videos/videos.service.js";
 import { MonitorService } from "../system/monitor.service.js";
 import { ADMIN_COOKIE, ADMIN_SESSION_HOURS, AdminGuard, AdminSessions, safeEqual } from "./admin.guard.js";
 import { AdminService } from "./admin.service.js";
@@ -115,6 +116,7 @@ export class AdminController {
     private readonly alerts: AlertsService,
     private readonly monitor: MonitorService,
     private readonly metrics: MetricsService,
+    private readonly videoInsights: VideosService,
   ) {}
 
   private log(req: Request, action: string, target: string | null, detail: Record<string, unknown> = {}) {
@@ -433,6 +435,26 @@ export class AdminController {
     const resolved = obj(raw).resolved !== false;
     await this.feedback.resolveIncident(id, resolved);
     await this.log(req, resolved ? "incident.resolve" : "incident.reopen", `incident:${id}`);
+    return { ok: true };
+  }
+
+  // ----- Kho video gốc và các bộ tham số người dùng đã thử (videos/) -----
+
+  @Get("videos")
+  videoList(@Query() q: { q?: string; limit?: string; offset?: string }) {
+    return this.videoInsights.adminList({ query: q.q || undefined, ...page(q) });
+  }
+
+  @Get("videos/:awemeId")
+  videoDetail(@Param("awemeId") awemeId: string) {
+    return this.videoInsights.adminGet(awemeId);
+  }
+
+  /** Xoá file khỏi kho (lần sau phải tải lại); lịch sử run và điểm các bộ tham số vẫn giữ. */
+  @Delete("videos/:awemeId/file")
+  async evictVideo(@Param("awemeId") awemeId: string, @Req() req: Request) {
+    await this.videoInsights.adminEvict(awemeId);
+    await this.log(req, "video.evict", `video:${awemeId}`);
     return { ok: true };
   }
 

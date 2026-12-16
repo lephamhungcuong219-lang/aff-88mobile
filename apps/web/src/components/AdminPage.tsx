@@ -14,10 +14,11 @@ import { KEEP_DAYS_PARTS, money, STORAGE_PLANS } from "@/lib/pricing";
 import type { FeedbackTrigger } from "@media/shared";
 import { FeedbackTab, PlaybookTab, StatsStrip, type FeedbackStats } from "./AdminFeedback";
 import { MetricsTab } from "./AdminMetrics";
+import { VideosTab } from "./AdminVideos";
 import { SystemTab } from "./AdminSystem";
 
-type Tab = "overview" | "metrics" | "ux" | "feedback" | "users" | "runs" | "orders" | "keys" | "system" | "audit";
-const TABS: Tab[] = ["overview", "metrics", "ux", "feedback", "users", "runs", "orders", "keys", "system", "audit"];
+type Tab = "overview" | "metrics" | "ux" | "feedback" | "users" | "runs" | "videos" | "orders" | "keys" | "system" | "audit";
+const TABS: Tab[] = ["overview", "metrics", "ux", "feedback", "users", "runs", "videos", "orders", "keys", "system", "audit"];
 /** "#ux", "#feedback"…: mở thẳng tab đó (gửi link cho nhân viên). */
 const tabFromHash = (): Tab => {
   const h = typeof window === "undefined" ? "" : window.location.hash.slice(1);
@@ -168,6 +169,7 @@ export function AdminPage() {
               ["feedback", newFeedback ? `Phản hồi (${newFeedback} mới)` : "Phản hồi"],
               ["users", "Người dùng"],
               ["runs", "Run / video"],
+              ["videos", "Kho video"],
               ["orders", "Nạp tiền"],
               ["keys", "Key của Acme"],
               ["system", "Hệ thống"],
@@ -190,6 +192,7 @@ export function AdminPage() {
       {tab === "feedback" && <FeedbackTab key={inboxTrigger} run={run} openUser={openUser} openPlaybook={() => setTab("ux")} initialTrigger={inboxTrigger} />}
       {tab === "users" && <UsersTab run={run} userId={userId} setUserId={setUserId} />}
       {tab === "runs" && <RunsTab run={run} openUser={openUser} />}
+      {tab === "videos" && <VideosTab run={run} />}
       {tab === "orders" && <OrdersTab run={run} openUser={openUser} />}
       {tab === "keys" && <AcmeKeysTab run={run} />}
       {tab === "system" && <SystemTab run={run} openUser={openUser} />}

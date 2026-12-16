@@ -22,6 +22,8 @@ import {
   type TopupOrderDto,
   type TxDto,
   type WalletDto,
+  type ParamSuggestionDto,
+  type VideoLookupDto,
 } from "@media/shared";
 
 /**
@@ -64,7 +66,16 @@ export interface FakeOptions {
   queuedRun?: boolean;
   /** Có sẵn run 110 đang chạy, bước "Cắt cảnh" đang chờ suất CPU (vị trí `queuePosition`). */
   cpuWaitingRun?: boolean;
+  /**
+   * Gợi ý từ cộng đồng (apps/api videos/): link COMMUNITY_URL là video đã có trên Acme (31 giây, 3 người chạy thành công
+   * với COMMUNITY_PARAMS), và run 111 lỗi ở bước "Nấu các cảnh" (E_INVALID_ANSWER) của chính video đó.
+   */
+  community?: boolean;
 }
+
+export const COMMUNITY_URL = "https://www.douyin.com/video/7579180268825784640";
+export const COMMUNITY_PARAMS = { REORDER_TARGET_VIDEOS: 2, REORDER_MIN_VIDEOS: 2, TARGET_VIDEO_S: 15, TARGET_VIDEO_MIN_S: 12, TARGET_VIDEO_MAX_S: 18 };
+const COMMUNITY_SUGGESTION: ParamSuggestionDto = { params: COMMUNITY_PARAMS, score: 4.3, avgRating: 4.7, ratings: 3, successes: 3, users: 3, videos: 2 };
 
 type FakeFeedback = FeedbackDto & { userId: number; context: Record<string, unknown> };
 type FakeIncident = { id: number; runId: number; kind: string; detail: Record<string, unknown>; createdAt: string; resolvedAt: string | null };
@@ -152,8 +163,22 @@ export class FakeApi {
       r.detail.currentStep = "split_video";
       this.runs.set(110, r);
     }
+    if (opts.community) {
+      const r = fakeRun(111, "failed", []);
+      r.detail.sourceUrl = COMMUNITY_URL;
+      r.detail.params = { ...r.detail.params, REORDER_TARGET_VIDEOS: 5, REORDER_MIN_VIDEOS: 4, TARGET_VIDEO_S: 30, TARGET_VIDEO_MIN_S: 25, TARGET_VIDEO_MAX_S: 35 };
+      for (const s of r.detail.steps) if (s.status === "failed") Object.assign(s, { errorCode: "E_INVALID_ANSWER", errorParams: null });
+      r.detail.errorCode = "E_INVALID_ANSWER";
+      this.runs.set(111, r);
+      this.suggestions.set(111, COMMUNITY_SUGGESTION);
+      this.videos.set(COMMUNITY_URL, { awemeId: "7579180268825784640", known: true, title: "Video cộng đồng", durationS: 31, stored: true, runs: 4, suggestion: COMMUNITY_SUGGESTION });
+    }
     if (opts.seedFeedback) this.seed();
   }
+
+  /** = bảng videos (theo link) và gợi ý cho từng run lỗi (apps/api videos/videos.service.ts). */
+  videos = new Map<string, VideoLookupDto>();
+  suggestions = new Map<number, ParamSuggestionDto>();
 
   /** Như PipelineService.snapshot (trang admin → Hệ thống). */
   private metrics(period: MetricPeriod): MvpMetricsDto {
@@ -545,6 +570,15 @@ export class FakeApi {
       run.detail.sourceUrl = b.sourceUrl;
       this.runs.set(id, run);
       return json(run.detail);
+    }
+    if (pathname === "/api/videos/lookup") {
+      if (!this.signedIn) return fail(401, "Chưa đăng nhập");
+      const url = new URLSearchParams(search).get("url") ?? "";
+      return json(this.videos.get(url) ?? { awemeId: null, known: false, title: null, durationS: null, stored: false, runs: 0, suggestion: null });
+    }
+    if ((m = pathname.match(/^\/api\/runs\/(\d+)\/suggestion$/))) {
+      if (!this.runs.has(Number(m[1]))) return fail(404, "Không tìm thấy lần chạy");
+      return json({ suggestion: this.suggestions.get(Number(m[1])) ?? null });
     }
     if ((m = pathname.match(/^\/api\/runs\/(\d+)(?:\/(events|videos|queue|cancel|resume|rerun|clean|storage|feedback)|\/steps\/(\w+)\/log)?$/))) {
       const id = Number(m[1]);

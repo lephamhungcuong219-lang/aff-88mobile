@@ -21,6 +21,8 @@ export interface StepPlan {
   stderr?: string[];
   /** Lỗi `failTimes` lần đầu (exit 1 kèm `stderr`), từ lần sau chạy được. */
   failTimes?: number;
+  /** download_media: ghi <awemeId>.mp4 và .mp3 vào thư mục input (tham số thứ 4), như bước tải thật. */
+  files?: boolean;
   /** compose_videos: ghi `videos` file mp4 + stats.txt vào thư mục final (tham số thứ 3). */
   videos?: number;
 }
@@ -53,7 +55,10 @@ export function fakePostProcess(): { root: string; log: string } {
       "    if code != 0 or 'failTimes' not in plan:",
       "        for line in plan.get('stderr', []):",
       "            print(line, file=sys.stderr, flush=True)",
-      "    if code == 0 and plan.get('videos'):",
+      "    if code == 0 and step == 'download_media' and plan.get('files'):",
+      "        os.makedirs(sys.argv[4], exist_ok=True)",
+      "        for ext in ('mp4', 'mp3'): open(os.path.join(sys.argv[4], f'{sys.argv[1]}.{ext}'), 'wb').write(ext.encode() * 50)",
+    "    if code == 0 and plan.get('videos'):",
       "        final = sys.argv[3]",
       "        os.makedirs(final, exist_ok=True)",
       "        report = []",

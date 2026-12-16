@@ -43,6 +43,7 @@ import { ProfilesService, type ProfileSecrets } from "../profiles/profiles.servi
 import { RunsRepository, type StepPatch } from "../runs/runs.repository.js";
 import { FairSlots, type SlotTask } from "./fair-slots.js";
 import { runProcess } from "./process-runner.js";
+import { VideoLibraryService } from "../videos/library.service.js";
 import { jobPaths, paramEnv, scriptCommand } from "./step-commands.js";
 
 /** Ghi tiến độ / dòng log mới nhất vào DB tối đa mỗi chừng này (DB ở xa, mỗi lệnh ~vài trăm ms). */
@@ -112,6 +113,7 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     private readonly storage: StorageService,
     private readonly settings: SettingsService,
     private readonly alerts: AlertsService,
+    private readonly library: VideoLibraryService,
   ) {
     this.concurrencyNow = config.concurrency;
     this.pools = {
@@ -509,39 +511,44 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
       const salvaging = gemini && key === row.salvage_step;
       let attempts = 1;
       let resume = continuing;
-      for (;;) {
-        // Key của Acme: lỗi do key (hỏng / hết hạn mức) thì đổi sang key khác trong kho rồi chạy lại bước này
+      // Video đã có trong kho: lấy thông tin / chép file từ kho, không gọi Apify, không tải lại (không cần suất, không cần key)
+      const local = await this.fromLibrary(runId, key, { jobId, context, logFile, sourceUrl: row.source_url });
+      if (local) {
+        await begin();
+        outcome = local;
+      } else {
         for (;;) {
-          const mode = salvaging ? "salvage" : resume ? "continue" : "fresh";
-          outcome = await this.inSlot(task, signal, begin, async () => {
-            const effective = profile?.pool ? await this.withAcmeKeys(profile, key, leases, tried, logFile) : profile;
-            return this.runStep(runId, key, { jobId, context, params, profile: effective, logFile, signal, mode });
-          });
-          if (outcome.ok || outcome.cancelled || !profile?.pool || signal.aborted) break;
-          const needed = STEP_SECRETS[key];
-          const lease = needed ? leases.get(needed) : undefined;
-          if (!needed || !lease) break;
-          if (!(await this.acmeKeys.reportFailure(lease.id, outcome.patch.errorCode ?? null, outcome.patch.errorMessage ?? null))) break;
-          leases.delete(needed);
-          tried.set(needed, [...(tried.get(needed) ?? []), lease.id]);
-          const line = `[keys] Key Acme #${lease.id} ${lease.hint} lỗi ${outcome.patch.errorCode}: đổi key khác và chạy lại bước này`;
-          await appendFile(logFile, `${line}
-`);
+          // Key của Acme: lỗi do key (hỏng / hết hạn mức) thì đổi sang key khác trong kho rồi chạy lại bước này
+          for (;;) {
+            const mode = salvaging ? "salvage" : resume ? "continue" : "fresh";
+            outcome = await this.inSlot(task, signal, begin, async () => {
+              const effective = profile?.pool ? await this.withAcmeKeys(profile, key, leases, tried, logFile) : profile;
+              return this.runStep(runId, key, { jobId, context, params, profile: effective, logFile, signal, mode });
+            });
+            if (outcome.ok || outcome.cancelled || !profile?.pool || signal.aborted) break;
+            const needed = STEP_SECRETS[key];
+            const lease = needed ? leases.get(needed) : undefined;
+            if (!needed || !lease) break;
+            if (!(await this.acmeKeys.reportFailure(lease.id, outcome.patch.errorCode ?? null, outcome.patch.errorMessage ?? null))) break;
+            leases.delete(needed);
+            tried.set(needed, [...(tried.get(needed) ?? []), lease.id]);
+            const line = `[keys] Key Acme #${lease.id} ${lease.hint} lỗi ${outcome.patch.errorCode}: đổi key khác và chạy lại bước này`;
+            await appendFile(logFile, `${line}\n`);
+            this.events$.next({ runId, event: { type: "log", step: key, line, stream: "stderr" } });
+          }
+          if (!gemini || salvaging || outcome.ok || outcome.cancelled || signal.aborted) break;
+          if (params.AI_AUTO_RETRY === false || !isAiOutputError(outcome.patch.errorCode)) break;
+          const used = (prior[key] ?? 0) + attempts;
+          if (used >= RETRY_LIMITS.maxStepRuns) break;
+          attempts += 1;
+          resume = true;
+          const line = `[retry] ${outcome.patch.errorCode}: AI trả lời chưa đạt, tự chạy lại bước này ` +
+            `(lần ${used + 1}/${RETRY_LIMITS.maxStepRuns}), mang theo kết quả lần trước`;
+          await appendFile(logFile, `${line}\n`);
           this.events$.next({ runId, event: { type: "log", step: key, line, stream: "stderr" } });
+          await this.runs.updateStep(runId, key, { attempts, progress: null, lastLog: line });
+          await this.emitStep(runId, key);
         }
-        if (!gemini || salvaging || outcome.ok || outcome.cancelled || signal.aborted) break;
-        if (params.AI_AUTO_RETRY === false || !isAiOutputError(outcome.patch.errorCode)) break;
-        const used = (prior[key] ?? 0) + attempts;
-        if (used >= RETRY_LIMITS.maxStepRuns) break;
-        attempts += 1;
-        resume = true;
-        const line = `[retry] ${outcome.patch.errorCode}: AI trả lời chưa đạt, tự chạy lại bước này ` +
-          `(lần ${used + 1}/${RETRY_LIMITS.maxStepRuns}), mang theo kết quả lần trước`;
-        await appendFile(logFile, `${line}
-`);
-        this.events$.next({ runId, event: { type: "log", step: key, line, stream: "stderr" } });
-        await this.runs.updateStep(runId, key, { attempts, progress: null, lastLog: line });
-        await this.emitStep(runId, key);
       }
       const finishedAt = new Date();
       await this.runs.updateStep(runId, key, {
@@ -556,6 +563,20 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
       if (outcome.context) {
         context = outcome.context;
         await this.runs.updateRun(runId, { context, title: context.title ?? null });
+        await this.library.remember(runId, context, row.source_url).catch((err: Error) => {
+          this.logger.warn(`Run ${runId}: không ghi được thông tin video ${context.awemeId}: ${err.message}`);
+        });
+      }
+      if (key === "download_media" && outcome.ok && context.awemeId) {
+        // vừa tải xong video chưa có trong kho: lưu vào kho cho các lần sau (lỗi thì chỉ ghi log, run vẫn chạy tiếp)
+        if (!local) {
+          const input = jobPaths(this.config.jobsRoot, jobId, context.awemeId).input;
+          await this.library.store(context.awemeId, input).catch((err: Error) => {
+            this.logger.warn(`Run ${runId}: không lưu được video ${context.awemeId} vào kho: ${err.message}`);
+          });
+        }
+        // run chạy tiếp từ một run cũ (thông tin video lấy trước khi có bảng videos): gắn run với video ở đây
+        await this.library.remember(runId, context, row.source_url).catch(() => undefined);
       }
       if (!outcome.ok) {
         cancelled = !!outcome.cancelled;
@@ -601,6 +622,50 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     await this.finalize(runId, jobId);
     await this.emitRun(runId);
     this.logger.log(`Run ${runId}: ${failed ? `lỗi ở ${failed.step} (${failed.code ?? "?"})` : cancelled ? "đã huỷ" : "xong"}`);
+  }
+
+  /**
+   * Bước lấy được từ kho video (videos/library.service.ts), null: chạy bình thường.
+   * - fetch_info: link có awemeId (douyin.com/video/<id>) và video đã trong kho: thông tin lấy từ bảng videos.
+   * - download_media: video (awemeId từ Apify hoặc từ link) đã trong kho: chép file vào thư mục input.
+   */
+  private async fromLibrary(
+    runId: number,
+    key: StepKey,
+    ctx: { jobId: string; context: RunContext; logFile: string; sourceUrl: string },
+  ): Promise<StepOutcome | null> {
+    if (key !== "fetch_info" && key !== "download_media") return null;
+    const say = async (line: string) => {
+      await appendFile(ctx.logFile, `${line}\n`);
+      this.events$.next({ runId, event: { type: "log", step: key, line, stream: "stderr" } });
+    };
+    try {
+      if (key === "fetch_info") {
+        const context = await this.library.fetchFromLibrary(ctx.sourceUrl);
+        if (!context) return null;
+        const line = `[library] Video ${context.awemeId} đã có trong kho: dùng lại, không gọi Apify`;
+        await say(line);
+        return { ok: true, context, patch: { stdout: `awemeId:${context.awemeId}`, lastLog: line } };
+      }
+      const awemeId = ctx.context.awemeId;
+      if (!awemeId) return null;
+      if (!(await this.library.hasFiles(awemeId))) {
+        if (!ctx.context.fromLibrary) return null;
+        // thông tin lấy từ kho (không có link tải của Apify) mà file trong kho vừa bị xoá: phải chạy lại từ đầu
+        const message = `Video ${awemeId} không còn trong kho: hãy chạy lại link từ đầu`;
+        await say(`[download_media] E_DOWNLOAD: ${message}`);
+        return { ok: false, patch: { errorCode: "E_DOWNLOAD", errorMessage: message } };
+      }
+      const input = jobPaths(this.config.jobsRoot, ctx.jobId, awemeId).input;
+      const file = await this.library.copyToInput(awemeId, input);
+      const line = `[library] Video ${awemeId} đã có trong kho: chép vào thư mục input, không tải lại`;
+      await say(line);
+      return { ok: true, patch: { exitCode: 0, stdout: `mp4:${file}`, lastLog: line } };
+    } catch (err) {
+      // kho lỗi (đọc / chép file): bỏ qua kho, chạy bước như bình thường
+      this.logger.warn(`Run ${runId}: không dùng được kho video ở bước ${key}: ${(err as Error).message}`);
+      return null;
+    }
   }
 
   /**

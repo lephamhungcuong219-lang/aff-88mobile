@@ -61,6 +61,8 @@ const vi: Dict = {
   home: {
     retryPrefill: (id: number) => `Đã điền link và cấu hình nhẹ hơn từ lần chạy #${id}. Xem lại rồi bấm chạy.`,
     retryChanged: "Đã đổi:",
+    retrySuggested: (id: number) =>
+      `Đã điền link của run #${id}, kèm cấu hình người dùng khác đã chạy thành công cho chính video này. Xem lại rồi chạy.`,
     eyebrow: "DÁN. XỬ LÝ. XONG.",
     title: "Bắt đầu với một link Douyin",
     subtitle: "Dán link video Douyin vào ô bên dưới để tiếp tục.",
@@ -92,6 +94,18 @@ const vi: Dict = {
     estimateValue: (n: number) => `Khoảng ${n} video`,
     originalDuration: "Thời lượng video gốc (giây)",
     useN: (n: number) => `Dùng ${n}`,
+    community: {
+      title: "Gợi ý cho video này",
+      body: (videos: number | null, stars: number | null, ratings: number, users: number) =>
+        `${users} người dùng đã chạy thành công chính video này` +
+        (videos ? `, ra ${videos} video` : "") +
+        (stars !== null ? `, được chấm ${stars}★ (${ratings} lượt)` : "") +
+        ".",
+      apply: "Dùng cấu hình này",
+      applied: "Đã áp dụng cấu hình",
+      known: (runs: number) => `Video này đã được chạy ${runs} lần trên Acme, chưa đủ đánh giá để gợi ý cấu hình.`,
+      stored: "Video đã có sẵn trên Acme: không phải tải lại.",
+    },
     voice: { title: "Giọng đọc", description: "Chọn giọng, vùng miền và tốc độ đọc." },
     voiceSelection: "Chọn giọng",
     moreVoices: "Xem thêm giọng",
@@ -346,6 +360,17 @@ const vi: Dict = {
       `Để kiểm soát lượng dùng Gemini, mỗi bước AI chỉ được chạy tối đa ${limit} lần cho một link (tính cả các lần tự chạy lại). Hãy chạy lại link này từ trang chủ với cấu hình khác — chúng tôi đã chuẩn bị sẵn cấu hình nhẹ hơn, dễ thành công hơn.`,
     blockedChanges: "Thay đổi đề xuất",
     blockedCta: "Về trang chủ với cấu hình nhẹ hơn",
+    blockedCommunity: (stars: number | null, users: number) =>
+      `Người dùng khác đã chạy thành công chính video này với cấu hình dưới đây` +
+      (stars !== null ? ` (trung bình ${stars}★, ${users} người)` : ` (${users} người)`) +
+      ".",
+    blockedCommunityCta: "Về trang chủ với cấu hình này",
+    suggestTitle: "Video này đã chạy được với cấu hình khác",
+    suggestBody: (stars: number | null, users: number) =>
+      `${users} người dùng đã chạy thành công chính video này với cấu hình khác` +
+      (stars !== null ? `, được chấm trung bình ${stars}★` : "") +
+      ". Nếu tham số của bạn không hợp với thời lượng video, hãy thử cấu hình của họ.",
+    suggestCta: "Chạy lại với cấu hình này",
     blockedLater: "Để sau",
     salvageCta: (good: number, total: number) => `Tiếp tục với ${good}/${total} video đạt`,
     salvageBody: (step: string, good: number, total: number) =>
@@ -802,7 +827,7 @@ const vi: Dict = {
     reportFailedHint: "Lẽ ra phải chạy được? Một phút của bạn giúp chúng tôi sửa nhanh hơn.",
     rate: {
       title: "Video lần này thế nào?",
-      body: "Một chạm thôi, giúp chúng tôi làm video tốt hơn.",
+      body: "Một chạm thôi, giúp chúng tôi làm video tốt hơn và gợi ý cấu hình tốt cho người khác chạy cùng video này.",
       later: "Để sau",
       thanks: (n: number) => (n ? `Cảm ơn bạn đã chấm ${n} sao cho lần chạy này!` : "Cảm ơn bạn đã đánh giá lần chạy này!"),
       lowTitle: "Điều gì chưa ổn?",

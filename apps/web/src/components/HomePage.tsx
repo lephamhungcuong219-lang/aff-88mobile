@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { lighterParams, PARAMS, WELCOME_GUIDES, type GuideKey, type ParamValues } from "@media/shared";
+import { applySuggestion, lighterParams, PARAMS, WELCOME_GUIDES, type GuideKey, type ParamValues, type VideoLookupDto } from "@media/shared";
 import { api, ApiError } from "@/client/api";
 import { rememberRun } from "@/client/run-cache";
 import { useT } from "@/i18n/client";
@@ -30,9 +30,20 @@ export function HomePage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [disclaimer, setDisclaimer] = useState(false);
-  const [original, setOriginal] = useState("40");
-  /** Về từ một run bị khoá (bước Gemini hết lượt chạy lại): cấu hình nhẹ hơn đã điền sẵn. */
-  const [prefill, setPrefill] = useState<{ runId: number; changed: string[]; before: ParamValues; after: ParamValues } | null>(null);
+  const [original, setOriginalState] = useState("40");
+  /** Người dùng đã tự gõ thời lượng video gốc: không ghi đè bằng thời lượng biết được từ link. */
+  const [originalTouched, setOriginalTouched] = useState(false);
+  const setOriginal = useCallback((v: string) => {
+    setOriginalTouched(true);
+    setOriginalState(v);
+  }, []);
+  /** Video của link đang dán (đã từng có người chạy chưa, dài bao nhiêu, cấu hình được chấm cao). */
+  const [insight, setInsight] = useState<VideoLookupDto | null>(null);
+  /**
+   * Về từ một run bị khoá / lỗi: cấu hình đã điền sẵn. `community`: cấu hình người khác đã chạy cùng video thành công
+   * (apps/api videos/suggestions.ts); không có thì cấu hình nhẹ hơn tự tính (retry.ts).
+   */
+  const [prefill, setPrefill] = useState<{ runId: number; changed: string[]; before: ParamValues; after: ParamValues; community: boolean } | null>(null);
   const keys: KeyMode = account?.acmeKeysBusy ? "own" : (account?.preferredKeys ?? "acme");
   /**
    * Hướng dẫn làm quen: tự hiện cho tài khoản chưa xem (mỗi bước một khoá trong users.guides_seen), hoặc khi người
@@ -84,12 +95,16 @@ export function HomePage() {
       setForm(d);
       if (!from) return;
       // ?from=<runId>: cấu hình của run đó, nhẹ hơn ở đúng bước đã lỗi (packages/shared retry.ts)
-      const old = await api.run(from).catch(() => null);
+      const [old, suggested] = await Promise.all([
+        api.run(from).catch(() => null),
+        api.runSuggestion(from).then((r) => r.suggestion, () => null),
+      ]);
       if (!old) return;
       const failed = old.retry.blockedStep ?? old.steps.find((x) => x.status === "failed")?.key ?? null;
-      const { params, changed } = lighterParams({ ...FALLBACK, ...(s?.defaults ?? {}), ...old.params }, failed);
+      const base = { ...FALLBACK, ...(s?.defaults ?? {}), ...old.params };
+      const { params, changed } = suggested ? applySuggestion(base, suggested) : lighterParams(base, failed);
       setForm(formFromValues(params));
-      setPrefill({ runId: old.id, changed, before: old.params, after: params });
+      setPrefill({ runId: old.id, changed, before: old.params, after: params, community: !!suggested });
     })();
     // Link đã dán trước khi phải đăng nhập / mở lại từ "Chạy lại"
     const draft = search.get("url") ?? sessionStorage.getItem(DRAFT_KEY);
@@ -108,6 +123,30 @@ export function HomePage() {
   }, [userId]);
 
   const validUrl = /^https?:\/\/\S+$/i.test(url.trim());
+
+  // Link vừa dán: video đã biết thì điền sẵn thời lượng video gốc và hiện gợi ý cấu hình (chỉ khi đã đăng nhập)
+  const lookupUrl = userId && validUrl ? url.trim() : "";
+  useEffect(() => {
+    if (!lookupUrl) {
+      setInsight(null);
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(() => {
+      api.videoLookup(lookupUrl).then(
+        (v) => live && setInsight(v),
+        () => live && setInsight(null),
+      );
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [lookupUrl]);
+  const knownDuration = insight?.durationS ?? null;
+  useEffect(() => {
+    if (knownDuration && !originalTouched) setOriginalState(String(Math.round(knownDuration)));
+  }, [knownDuration, originalTouched]);
 
   const run = async () => {
     setSubmitting(true);
@@ -192,7 +231,7 @@ export function HomePage() {
         </form>
         {prefill && (
           <div className="callout hero__prefill">
-            <span className="callout__title">{t.home.retryPrefill(prefill.runId)}</span>
+            <span className="callout__title">{prefill.community ? t.home.retrySuggested(prefill.runId) : t.home.retryPrefill(prefill.runId)}</span>
             {prefill.changed.length > 0 && (
               <span>
                 {t.home.retryChanged}{" "}
@@ -235,6 +274,7 @@ export function HomePage() {
           onExecute={execute}
           original={original}
           setOriginal={setOriginal}
+          insight={insight}
         />
       )}
 

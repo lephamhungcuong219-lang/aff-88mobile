@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { errorKind, isGeminiStep, lighterParams, PARAMS, runsLeft, STEPS, type GuideKey, type ParamValues, type RunDetailDto, type RunQueueDto, type RunStepDto, type StepKey } from "@media/shared";
+import { applySuggestion, errorKind, isAiOutputError, isGeminiStep, lighterParams, PARAMS, runsLeft, STEPS, type GuideKey, type ParamSuggestionDto, type ParamValues, type RunDetailDto, type RunQueueDto, type RunStepDto, type StepKey } from "@media/shared";
 import { api, ApiError } from "@/client/api";
 import { useNow, type LogLine } from "@/client/hooks";
 import { rememberRun } from "@/client/run-cache";
@@ -59,6 +59,20 @@ export function RunPage({ id }: { id: number }) {
   useEffect(() => {
     if (ended) void refreshAccount();
   }, [ended]);
+
+  // Run lỗi ở bước AI vì kế hoạch / lời thoại không đạt (thường do tham số không hợp thời lượng video): người khác đã chạy
+  // cùng video thành công với cấu hình nào (apps/api videos/suggestions.ts). null: chưa có, dùng cấu hình nhẹ hơn như cũ.
+  const [suggestion, setSuggestion] = useState<ParamSuggestionDto | null>(null);
+  const fitFailed = run?.status === "failed" && run.steps.some((x) => x.status === "failed" && isGeminiStep(x.key) && isAiOutputError(x.errorCode ?? run.errorCode));
+  const runId = run?.id;
+  useEffect(() => {
+    if (!fitFailed || !runId) return;
+    let live = true;
+    api.runSuggestion(runId).then((r) => live && setSuggestion(r.suggestion), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [fitFailed, runId]);
 
   // Run chạy xong ngay trước mắt người dùng (trang đã thấy nó đang chạy): mở luôn tab Video.
   // Mở lại một run đã xong thì ở lại trang tiến độ, xem video qua nút "Xem n video" / tab Video.
@@ -281,6 +295,17 @@ export function RunPage({ id }: { id: number }) {
                 <b>{t.run.blockedTitle(t.steps[blockedStep].label, run.retry.limit)}.</b> {t.run.blockedBody(run.retry.limit)}
               </span>
             )}
+            {suggestion && !blockedStep && (
+              <span className="callout banner__suggest" data-testid="run-suggestion">
+                <span className="callout__title">{t.run.suggestTitle}</span>
+                <span>{t.run.suggestBody(suggestion.avgRating, suggestion.users)}</span>
+                <span>
+                  <Link href={homeAgain} className="btn btn--sm btn--primary">
+                    {t.run.suggestCta}
+                  </Link>
+                </span>
+              </span>
+            )}
             {!reporting && (
               <span className={`banner__report${failedKind === "system" ? " is-system" : ""}`}>
                 <button type="button" className={`btn btn--sm${failedKind === "system" ? " btn--primary" : ""}`} data-guide="run-failed-feedback" onClick={report}>
@@ -338,6 +363,7 @@ export function RunPage({ id }: { id: number }) {
           run={run}
           step={blockedStep}
           href={homeAgain}
+          suggestion={suggestion}
           salvage={salvage}
           busy={busy}
           onSalvage={salvageRun}
@@ -734,20 +760,23 @@ function BlockedDialog(props: {
   run: RunDetailDto;
   step: StepKey;
   href: string;
+  /** Cấu hình người khác đã chạy cùng video thành công: dùng thay cho cấu hình nhẹ hơn tự tính. */
+  suggestion: ParamSuggestionDto | null;
   salvage: { good: number; total: number } | null;
   busy: boolean;
   onSalvage: () => void;
   onClose: () => void;
 }) {
-  const { run, step, href, salvage, onClose } = props;
+  const { run, step, href, salvage, onClose, suggestion } = props;
   const t = useT();
-  const { params, changed } = lighterParams(run.params, step);
+  const { params, changed } = suggestion ? applySuggestion(run.params, suggestion) : lighterParams(run.params, step);
   return (
     <Dialog onClose={onClose} labelledBy="blocked-title">
       <h2 className="dialog__title" id="blocked-title">
         {t.run.blockedTitle(t.steps[step].label, run.retry.limit)}
       </h2>
       <p className="dialog__body">{t.run.blockedBody(run.retry.limit)}</p>
+      {suggestion && <p className="dialog__body">{t.run.blockedCommunity(suggestion.avgRating, suggestion.users)}</p>}
       {salvage && <p className="dialog__body">{t.run.salvageBody(t.steps[step].label, salvage.good, salvage.total)}</p>}
       {changed.length > 0 && (
         <div className="callout">
@@ -766,7 +795,7 @@ function BlockedDialog(props: {
           {t.run.blockedLater}
         </button>
         <Link href={href} className={`btn${salvage ? "" : " btn--primary"}`}>
-          {t.run.blockedCta}
+          {suggestion ? t.run.blockedCommunityCta : t.run.blockedCta}
         </Link>
         {salvage && (
           <button type="button" className="btn btn--primary" disabled={props.busy} onClick={props.onSalvage}>

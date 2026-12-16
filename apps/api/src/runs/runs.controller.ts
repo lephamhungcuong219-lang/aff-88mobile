@@ -23,6 +23,7 @@ import type { AuthedUser } from "../auth/auth.service.js";
 import { PipelineService } from "../pipeline/pipeline.service.js";
 import { FeedbackService } from "./feedback.service.js";
 import { RunsService } from "./runs.service.js";
+import { VideosService } from "../videos/videos.service.js";
 
 /** Giữ kết nối SSE qua proxy (Caddy / Next dev) khi lâu không có sự kiện. */
 const keepAlive = () => interval(25_000).pipe(map((): MessageEvent => ({ type: "ping", data: "" })));
@@ -45,7 +46,14 @@ export class RunsController {
     private readonly runs: RunsService,
     private readonly pipeline: PipelineService,
     private readonly feedback: FeedbackService,
+    private readonly videoInsights: VideosService,
   ) {}
+
+  /** Link này là video nào (đã có trong kho chưa, dài bao nhiêu) và cấu hình được cộng đồng chấm cao cho video đó. */
+  @Get("videos/lookup")
+  lookupVideo(@Query("url") url: string | undefined) {
+    return this.videoInsights.lookup(typeof url === "string" ? url.slice(0, 2000) : "");
+  }
 
   @Get("runs")
   list(@CurrentUser() user: AuthedUser, @Query() query: { limit?: string; offset?: string; status?: string }) {
@@ -153,6 +161,12 @@ export class RunsController {
   @Post("runs/:id/feedback")
   sendFeedback(@CurrentUser() user: AuthedUser, @Param("id", ParseIntPipe) id: number, @Body() body: unknown) {
     return this.feedback.create(id, user.id, body);
+  }
+
+  /** Cấu hình người khác đã chạy cùng video thành công và được chấm cao (khác cấu hình của run này); null: chưa có. */
+  @Get("runs/:id/suggestion")
+  async suggestion(@CurrentUser() user: AuthedUser, @Param("id", ParseIntPipe) id: number) {
+    return { suggestion: await this.videoInsights.suggestionForRun(id, user.id) };
   }
 
   @Get("runs/:id/feedback")

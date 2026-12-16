@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { findParam, PARAMS, type EnumParam, type ParamValues } from "@media/shared";
+import { findParam, PARAMS, type EnumParam, type ParamValues, type VideoLookupDto } from "@media/shared";
 import { useLocale, useT } from "@/i18n/client";
 import type { Dict } from "@/i18n/en";
 import { available, balance, freeVideosLeft, firstWeekEnds, priceFor, type AccountState, type KeyMode } from "@/lib/account";
@@ -205,6 +205,14 @@ interface PanelProps {
   /** Thời lượng video gốc (giây) để ước tính số video. */
   original: string;
   setOriginal: (v: string) => void;
+  /** Video của link (đã có trên Acme chưa, cấu hình được người khác chấm cao): gợi ý cạnh "Số video ước tính". */
+  insight?: VideoLookupDto | null;
+}
+
+/** Form đã khớp mọi tham số trong gợi ý. */
+function matchesSuggestion(form: Form, params: ParamValues): boolean {
+  const f = formFromValues({ ...valuesFromForm(form), ...params });
+  return Object.keys(params).every((k) => String(f[k]) === String(form[k]));
 }
 
 export function ProcessSettingsPanel(props: PanelProps) {
@@ -230,7 +238,13 @@ export function ProcessSettingsPanel(props: PanelProps) {
   // lỗi hiện ngay khi nhập sai (không đợi bấm Chạy): dưới ô bị sai, và tóm tắt ở chân panel
   const errorOf = (key: string) => issues.find((i) => i.key === key)?.message;
   const targetZero = num(form, "TARGET_VIDEO_S") === 0;
-  const estimate = estimateVideos(form, Number(original));
+  const suggestion = props.insight?.suggestion ?? null;
+  const usingSuggestion = !!suggestion && matchesSuggestion(form, suggestion.params);
+  // đang dùng đúng cấu hình cộng đồng gợi ý: số video ước tính lấy từ số video các run đó thật sự làm ra
+  const estimate = usingSuggestion && suggestion.videos ? Math.min(suggestion.videos, maxVideosFor(form)) : estimateVideos(form, Number(original));
+  const applySuggested = () => {
+    if (suggestion) setForm(formFromValues({ ...valuesFromForm(form), ...suggestion.params }));
+  };
   const advancedChanged = ADVANCED_KEYS.some((k) => String(form[k]) !== String(defaults[k]));
   const cost = costState(props.account, props.keys, estimate, props.ownKeysReady, maxVideosFor(form));
   const blocked = !url.trim() || props.submitting || !cost.enough || cost.missingKeys || (props.keys === "acme" && !!props.account?.acmeKeysBusy);
@@ -416,6 +430,24 @@ export function ProcessSettingsPanel(props: PanelProps) {
                 {p.useN(estimate)}
               </button>
             </div>
+            {props.insight?.known && (
+              <div className="callout community" data-testid="community-suggestion">
+                <span className="callout__title">{p.community.title}</span>
+                {suggestion ? (
+                  <span>{p.community.body(suggestion.videos, suggestion.avgRating, suggestion.ratings, suggestion.users)}</span>
+                ) : (
+                  <span>{p.community.known(props.insight.runs)}</span>
+                )}
+                {props.insight.stored && <span className="help">{p.community.stored}</span>}
+                {suggestion && (
+                  <span>
+                    <button type="button" className="btn btn--sm" disabled={usingSuggestion} onClick={applySuggested}>
+                      {usingSuggestion ? p.community.applied : p.community.apply}
+                    </button>
+                  </span>
+                )}
+              </div>
+            )}
           </section>
 
           {/* 02 — Voiceover */}

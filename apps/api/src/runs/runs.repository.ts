@@ -63,6 +63,8 @@ interface RunRow {
   /** Hạn xoá video: chốt lúc run xong (30 ngày nếu lúc đó chủ run có gói dung lượng, không thì 7), hoặc admin đặt tay. */
   keep_until: Date | null;
   files_deleted_at: Date | null;
+  /** Video gốc (bảng videos), sau bước "Lấy thông tin video". */
+  aweme_id: string | null;
 }
 
 interface StepRow {

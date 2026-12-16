@@ -384,4 +384,32 @@ export const MIGRATIONS: string[] = [
   );
   create index user_interviews_user_idx on user_interviews (user_id, created_at desc);
   `,
+  // 18: video gốc theo awemeId (packages/shared videos.ts). stored_at: đã có trong kho media/library (không phải tải lại);
+  // runs.aweme_id nối run với video, để chấm điểm từng bộ tham số đã dùng cho cùng một video và gợi ý cho người sau.
+  // Dữ liệu cũ: video lấy từ context của các run đã lấy được thông tin (chưa có file trong kho).
+  `
+  create table videos (
+    aweme_id       text primary key,
+    source_url     text,
+    title          text,
+    duration_s     numeric,
+    file_bytes     bigint,
+    stored_at      timestamptz,
+    first_seen_at  timestamptz not null default now(),
+    last_used_at   timestamptz
+  );
+  alter table runs add column aweme_id text references videos(aweme_id) on delete set null;
+  create index runs_aweme_idx on runs (aweme_id, created_at desc) where aweme_id is not null;
+  create index runs_source_url_idx on runs (source_url);
+
+  insert into videos (aweme_id, source_url, title, duration_s, first_seen_at, last_used_at)
+  select distinct on (context->>'awemeId')
+    context->>'awemeId', source_url, coalesce(context->>'title', title),
+    case when jsonb_typeof(context->'durationS') = 'number' then (context->>'durationS')::numeric end,
+    min(created_at) over (partition by context->>'awemeId'), max(created_at) over (partition by context->>'awemeId')
+  from runs
+  where context->>'awemeId' ~ '^[A-Za-z0-9_-]+$'
+  order by context->>'awemeId', created_at;
+  update runs set aweme_id = context->>'awemeId' where context->>'awemeId' ~ '^[A-Za-z0-9_-]+$';
+  `,
 ];

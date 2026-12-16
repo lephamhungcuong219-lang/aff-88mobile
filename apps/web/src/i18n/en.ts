@@ -76,6 +76,8 @@ const en = {
   home: {
     retryPrefill: (id: number) => `Link and lighter settings from run #${id} are filled in. Review them, then run.`,
     retryChanged: "Changed:",
+    retrySuggested: (id: number) =>
+      `Link from run #${id} is filled in, with settings other users ran successfully on this same video. Review them, then run.`,
     eyebrow: "PASTE. PROCESS. DONE.",
     title: "Start with a Douyin link",
     subtitle: "Paste the URL of a Douyin video below to continue.",
@@ -107,6 +109,18 @@ const en = {
     estimateValue: (n: number) => `Approximately ${n} video${n === 1 ? "" : "s"}`,
     originalDuration: "Original video duration (seconds)",
     useN: (n: number) => `Use ${n}`,
+    community: {
+      title: "Suggested for this video",
+      body: (videos: number | null, stars: number | null, ratings: number, users: number) =>
+        `${users} ${users === 1 ? "user" : "users"} ran this same video successfully` +
+        (videos ? ` and got ${videos} video${videos === 1 ? "" : "s"}` : "") +
+        (stars !== null ? `, rated ${stars}★ (${ratings} ${ratings === 1 ? "rating" : "ratings"})` : "") +
+        ".",
+      apply: "Use these settings",
+      applied: "Settings applied",
+      known: (runs: number) => `This video has been run ${runs} ${runs === 1 ? "time" : "times"} on Acme; no ratings yet to suggest settings.`,
+      stored: "Already saved on Acme: no need to download it again.",
+    },
     voice: { title: "Voiceover", description: "Choose voices, accent, and speech timing." },
     voiceSelection: "Voice selection",
     moreVoices: "See more voices",
@@ -362,6 +376,17 @@ const en = {
       `To keep Gemini usage under control, an AI step can run at most ${limit} times per link (automatic re-runs included). Start this link again from the home page with different settings — we've prepared lighter ones that are more likely to work.`,
     blockedChanges: "Suggested changes",
     blockedCta: "Back to home with lighter settings",
+    blockedCommunity: (stars: number | null, users: number) =>
+      `Other users ran this same video successfully with these settings` +
+      (stars !== null ? ` (${stars}★ on average, ${users} ${users === 1 ? "user" : "users"})` : ` (${users} ${users === 1 ? "user" : "users"})`) +
+      ".",
+    blockedCommunityCta: "Back to home with these settings",
+    suggestTitle: "This video has worked with other settings",
+    suggestBody: (stars: number | null, users: number) =>
+      `${users} ${users === 1 ? "user" : "users"} ran this same video successfully with different settings` +
+      (stars !== null ? `, rated ${stars}★ on average` : "") +
+      ". If your settings do not fit the video's length, try theirs.",
+    suggestCta: "Run again with these settings",
     blockedLater: "Not now",
     salvageCta: (good: number, total: number) => `Continue with ${good}/${total} good videos`,
     salvageBody: (step: string, good: number, total: number) =>
@@ -822,7 +847,7 @@ const en = {
     reportFailedHint: "Should this have worked? A minute from you helps us fix it faster.",
     rate: {
       title: "How did the videos turn out?",
-      body: "One tap helps us make better videos.",
+      body: "One tap helps us make better videos, and helps suggest good settings to others who run this same video.",
       later: "Later",
       thanks: (n: number) => (n ? `Thanks for rating this run ${n} star${n > 1 ? "s" : ""}!` : "Thanks for rating this run!"),
       lowTitle: "What was not right?",

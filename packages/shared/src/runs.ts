@@ -61,6 +61,8 @@ export interface RunContext {
   /** Giây, nếu Apify trả về. */
   durationS?: number | null;
   title?: string | null;
+  /** Video lấy từ kho (đã tải ở một run trước, kể cả của người khác): không gọi Apify, không tải lại. */
+  fromLibrary?: boolean;
 }
 
 export interface RunResult {

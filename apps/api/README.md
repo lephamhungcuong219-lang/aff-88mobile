@@ -39,9 +39,22 @@ pnpm --dir apps/api start        # http://localhost:4000/api
 | GET | `/api/runs/:id/storage` | dung lượng thư mục job, phần sẽ được dọn, các run dùng chung thư mục |
 | POST | `/api/runs/:id/clean` | dọn dữ liệu: chỉ giữ output/final và logs; mọi run dùng chung thư mục bị đánh dấu đã dọn (không chạy tiếp từ giữa được nữa) |
 | DELETE | `/api/runs/:id` | xoá hẳn: bản ghi run và cả thư mục job (kể cả final); thư mục còn run khác dùng thì chỉ xoá log của run này |
+| GET | `/api/videos/lookup?url=` | link là video nào (awemeId), đã có trong kho chưa, thời lượng, cấu hình được người khác chấm cao cho video đó |
+| GET | `/api/runs/:id/suggestion` | run lỗi: cấu hình người khác đã chạy cùng video thành công (khác cấu hình của run này), hoặc `null` |
 | GET | `/api/profile` | profile hiện tại: key nào đã có (chỉ 4 ký tự cuối) |
 | PUT | `/api/profile/keys/:key` | `{ value }` thêm / sửa key (`apifyToken`, `geminiApiKey`) |
 | DELETE | `/api/profile/keys/:key` | xoá key |
+
+## Kho video và gợi ý cấu hình (`src/videos/`)
+
+- Video tải về được giữ lâu dài ở `<media>/library/<awemeId>.mp4|.mp3` (không bị dọn theo hạn lưu của run).
+  Link dạng `douyin.com/video/<awemeId>` (hoặc `?modal_id=`) mà video đã có trong kho thì bước "Lấy thông tin video" không
+  gọi Apify; link khác thì chờ Apify trả awemeId. Có trong kho thì bước "Tải video" chỉ chép file vào `input/` của run.
+- Bảng `videos` (một dòng mỗi awemeId) và `runs.aweme_id`: cùng một video, các bộ tham số người dùng đã thử
+  (`SUGGEST_PARAM_KEYS`, không tính giọng đọc / nhạc / phụ đề) được chấm điểm từ sao người dùng chấm sau run (bảng
+  `feedback`, `ratings.result`), run thành công chưa chấm, và run lỗi ở bước AI vì kế hoạch / lời thoại không đạt
+  (`suggestions.ts`). Bộ điểm cao nhất được gợi ý ở hộp thoại Cài đặt xử lý và khi run lỗi vì tham số không hợp video.
+- Admin → Kho video: danh sách video, các bộ tham số kèm điểm, xoá file khỏi kho.
 
 ## Tiến độ trong một bước
 

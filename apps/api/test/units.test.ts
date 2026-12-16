@@ -3,7 +3,8 @@ import { mkdirSync, mkdtempSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
-import { PARAMS, STEPS, type ParamValues, type StepKey } from "@media/shared";
+import { PARAMS, STEPS, paramSignature, parseAwemeId, type ParamValues, type StepKey } from "@media/shared";
+import { bestSuggestion, isFitFailure, scoreCombos } from "../src/videos/suggestions.js";
 import { parseReport } from "../src/runs/final-report.js";
 import { cleanableEntries, removeAll, sizeOf } from "../src/runs/job-files.js";
 import { jobPaths, paramEnv, scriptCommand } from "../src/pipeline/step-commands.js";
@@ -156,5 +157,69 @@ describe("lệnh chạy từng bước (step-commands)", () => {
     const empty = paramEnv({});
     assert.ok(Object.values(empty).every((v) => v === ""));
     assert.ok(!("compose_music" in env), "tham số dòng lệnh không vào env");
+  });
+});
+
+describe("video gốc: awemeId từ link, chấm điểm bộ tham số (videos/)", () => {
+  it("đọc awemeId từ link Douyin đầy đủ, không đọc từ link rút gọn hay trang khác", () => {
+    assert.equal(parseAwemeId("https://www.douyin.com/video/7579180268825784640"), "7579180268825784640");
+    assert.equal(parseAwemeId("https://www.douyin.com/video/7579180268825784640?previous_page=app_code_link"), "7579180268825784640");
+    assert.equal(parseAwemeId("  https://douyin.com/video/7579180268825784640/  "), "7579180268825784640");
+    assert.equal(parseAwemeId("https://www.iesdouyin.com/share/video/7579180268825784640/?region=CN"), "7579180268825784640");
+    assert.equal(parseAwemeId("https://www.douyin.com/discover?modal_id=7579180268825784640"), "7579180268825784640");
+    assert.equal(parseAwemeId("https://v.douyin.com/iRNBho5m/"), null);
+    assert.equal(parseAwemeId("https://www.tiktok.com/@a/video/7579180268825784640"), null);
+    assert.equal(parseAwemeId("https://evil.com/?u=douyin.com/video/7579180268825784640"), null);
+    assert.equal(parseAwemeId("https://douyin.com.evil.com/video/7579180268825784640"), null);
+    assert.equal(parseAwemeId("không phải link"), null);
+  });
+
+  const at = new Date("2026-12-01T00:00:00Z");
+  const run = (params: ParamValues, status: string, rating: number | null, extra: Partial<{ userId: number; failedStep: StepKey; errorCode: string; videos: number }> = {}) => ({
+    userId: extra.userId ?? 1,
+    params,
+    status,
+    failedStep: extra.failedStep ?? null,
+    errorCode: extra.errorCode ?? null,
+    videos: extra.videos ?? (status === "success" ? 2 : null),
+    rating,
+    createdAt: at,
+  });
+
+  it("gom theo bộ tham số (bỏ giọng đọc / nhạc), chấm theo sao, lỗi vì tham số kéo điểm xuống", () => {
+    const A1 = { REORDER_TARGET_VIDEOS: 2, TARGET_VIDEO_S: 18 };
+    const A2 = { REORDER_TARGET_VIDEOS: 5, TARGET_VIDEO_S: 30 };
+    const combos = scoreCombos([
+      run({ ...A1, GEMINI_TTS_VOICES: "Puck", compose_music: true }, "success", 5, { userId: 1 }),
+      run({ ...A1, GEMINI_TTS_VOICES: "Fenrir" }, "success", 4, { userId: 2 }),
+      run(A2, "success", null, { userId: 3, videos: 5 }),
+      run(A2, "failed", null, { userId: 4, failedStep: "gemini_reorder", errorCode: "E_INVALID_ANSWER" }),
+      // lỗi key: không nói gì về bộ tham số
+      run(A2, "failed", null, { userId: 5, failedStep: "gemini_reorder", errorCode: "E_AUTH" }),
+    ]);
+    assert.equal(combos.length, 2, "khác giọng đọc vẫn là cùng một bộ");
+    const [best, other] = combos;
+    assert.equal(best!.params.TARGET_VIDEO_S, 18);
+    assert.equal(best!.score, 4, "(5 + 4 + 3) / 3");
+    assert.equal(best!.avgRating, 4.5);
+    assert.equal(best!.users, 2);
+    assert.equal(best!.params.GEMINI_TTS_VOICES, undefined);
+    assert.equal(other!.fitFailures, 1);
+    assert.equal(other!.runs, 3);
+    assert.equal(other!.score, 2.3, "(3 + 1,75 + 1) / 2,5");
+    const s = bestSuggestion(combos);
+    assert.equal(s!.params.TARGET_VIDEO_S, 18);
+    assert.equal(s!.videos, 2);
+    // bỏ chính bộ vừa lỗi: bộ còn lại không đủ điểm
+    assert.equal(bestSuggestion(combos, { ...A1, GEMINI_TTS_VOICES: "Kore" }), null);
+    assert.equal(paramSignature({ ...A1, GEMINI_TTS_VOICES: "x" }), paramSignature(A1));
+  });
+
+  it("chỉ gợi ý bộ đã có run thành công và không bị chấm thấp", () => {
+    assert.equal(bestSuggestion(scoreCombos([run({ TARGET_VIDEO_S: 10 }, "failed", null, { failedStep: "gemini_tts", errorCode: "E_TOO_LONG" })])), null);
+    assert.equal(bestSuggestion(scoreCombos([run({ TARGET_VIDEO_S: 10 }, "success", 2)])), null);
+    const unrated = bestSuggestion(scoreCombos([run({ TARGET_VIDEO_S: 10 }, "success", null)]));
+    assert.equal(unrated!.score, 3.2, "thành công chưa chấm: vẫn gợi ý được");
+    assert.equal(isFitFailure({ status: "failed", failedStep: "compose_videos", errorCode: "E_FFMPEG" }), false);
   });
 });

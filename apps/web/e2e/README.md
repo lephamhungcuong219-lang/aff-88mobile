@@ -66,6 +66,7 @@ chấm sao sau khi bấm phát video.
 | `guide-tour.spec.ts` | Hướng dẫn bắt buộc: chặn trang; đóng trình duyệt / tab rồi mở lại; tự chuyển tới video vi phạm; run khác cùng cảnh báo; server lỗi khi lưu |
 | `feedback-cta.spec.ts` | Phản hồi theo kịch bản: run lỗi hệ thống (hướng dẫn node lỗi → nút báo lỗi, form tự điền bước / mã lỗi, Để sau); run lỗi người dùng (không hướng dẫn); chấm sao nhanh (chỉ sau khi xem, 5 sao một chạm, 1–3 sao hỏi thêm, Để sau); vượt ngưỡng trùng (bước cuối mở form); thiếu file (banner, tự chuyển video, sự cố tự ghi); Acme trả lời; admin (link Trải nghiệm người dùng, playbook 5 kịch bản, lọc hộp thư, trả lời, xử lý sự cố) |
 | `feedback.spec.ts` | Video không có file: dấu chấm hỏi, không cảnh báo chữ, không tải được; form phản hồi (sao, vấn đề, lời nhắn, liên hệ, bàn phím); chặn gửi trống / quá dài; server lỗi; video có file mở form từ một dòng |
+| `community.spec.ts` | Gợi ý cấu hình từ cộng đồng: link video đã có trên Acme (điền thời lượng gốc, gợi ý, áp dụng, số video ước tính); link mới không gợi ý; run lỗi vì kế hoạch không đạt (gợi ý, về trang chủ điền sẵn); lỗi hệ thống không hỏi gợi ý |
 | `billing.spec.ts` | Số dư và giao dịch; nạp tiền (dưới mức tối thiểu, nhận tiền, hết hạn); mua gói lưu trữ; không đủ credit |
 | `profile-docs.spec.ts` | Thêm / xoá key API; trang Miễn trừ trách nhiệm |
 

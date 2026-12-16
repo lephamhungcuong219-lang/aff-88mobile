@@ -28,6 +28,8 @@ import { AlertsService } from "./system/alerts.service.js";
 import { AlertingExceptionFilter } from "./system/exception.filter.js";
 import { MonitorService } from "./system/monitor.service.js";
 import { RateLimitGuard } from "./system/rate-limit.guard.js";
+import { VideoLibraryService } from "./videos/library.service.js";
+import { VideosService } from "./videos/videos.service.js";
 
 @Module({
   controllers: [
@@ -63,6 +65,8 @@ import { RateLimitGuard } from "./system/rate-limit.guard.js";
     AdminService,
     AlertsService,
     MonitorService,
+    VideoLibraryService,
+    VideosService,
     { provide: APP_GUARD, useClass: RateLimitGuard },
     { provide: APP_FILTER, useClass: AlertingExceptionFilter },
   ],

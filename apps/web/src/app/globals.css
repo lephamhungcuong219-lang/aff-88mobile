@@ -1525,6 +1525,16 @@ p {
   color: var(--text-strong);
 }
 
+/* gợi ý cấu hình từ người dùng khác chạy cùng video (dưới "Số video ước tính") */
+.community {
+  margin-top: 10px;
+  background: var(--surface-default);
+}
+
+.community .btn {
+  margin-top: 4px;
+}
+
 .voice-head {
   display: flex;
   align-items: center;
@@ -5811,4 +5821,15 @@ a.table__row:hover {
   color: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+
+/* run lỗi vì tham số không hợp video: cấu hình người khác đã chạy cùng video thành công */
+.banner__suggest {
+  margin-top: 8px;
+  background: var(--surface-default);
+  color: var(--text-secondary);
+}
+
+.banner__suggest .btn {
+  margin-top: 4px;
 }
