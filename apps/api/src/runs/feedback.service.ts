@@ -18,10 +18,12 @@ import {
 } from "@media/shared";
 import { obj } from "../common/http.js";
 import { DbService } from "../db/db.service.js";
+import { SupportService } from "../support/support.service.js";
 import { RunsRepository } from "./runs.repository.js";
 
 interface FeedbackRow {
   id: string;
+  user_id: string;
   run_id: string | null;
   video_index: number | null;
   ratings: Partial<Record<FeedbackRatingKey, number>>;
@@ -44,6 +46,8 @@ export interface AdminFeedbackDto extends FeedbackDto {
   context: FeedbackContext;
   user: { id: number; name: string; phone: string | null; email: string | null };
   run: { title: string | null; status: string } | null;
+  /** Chủ đề chat của phản hồi này (có khi admin đã trả lời), mở ở tab Tin nhắn. */
+  threadId: number | null;
 }
 
 export interface IncidentDto {
@@ -64,6 +68,7 @@ export class FeedbackService {
   constructor(
     private readonly db: DbService,
     private readonly runs: RunsRepository,
+    private readonly support: SupportService,
   ) {}
 
   private get sql() {
@@ -173,17 +178,19 @@ export class FeedbackService {
     const status = (FEEDBACK_STATUSES as readonly string[]).includes(q.status ?? "") ? q.status! : null;
     const trigger = (FEEDBACK_TRIGGERS as readonly string[]).includes(q.trigger ?? "") ? q.trigger! : null;
     const where = this.sql`(${status}::text is null or f.status = ${status}) and (${trigger}::text is null or f.trigger = ${trigger})`;
-    const rows = await this.sql<(FeedbackRow & { user_id: string; user_name: string; phone: string | null; email: string | null; run_title: string | null; run_status: string | null })[]>`
+    const rows = await this.sql<(FeedbackRow & { user_name: string; phone: string | null; email: string | null; run_title: string | null; run_status: string | null })[]>`
       select f.*, u.name as user_name, u.phone, u.email, r.title as run_title, r.status as run_status
       from feedback f join users u on u.id = f.user_id left join runs r on r.id = f.run_id
       where ${where} order by f.created_at desc limit ${q.limit} offset ${q.offset}`;
     const [count] = await this.sql<{ n: string }[]>`select count(*) as n from feedback f where ${where}`;
+    const threads = await this.support.threadIdsForFeedback(rows.map((r) => Number(r.id)));
     return {
       items: rows.map((r) => ({
         ...FeedbackService.dto(r),
         context: r.context ?? {},
         user: { id: Number(r.user_id), name: r.user_name, phone: r.phone, email: r.email },
         run: r.run_status ? { title: r.run_title, status: r.run_status } : null,
+        threadId: threads.get(Number(r.id)) ?? null,
       })),
       total: Number(count?.n ?? 0),
     };
@@ -224,6 +231,7 @@ export class FeedbackService {
       reply = typeof b.reply === "string" && b.reply.trim() ? b.reply.trim() : null;
       if (reply && reply.length > FEEDBACK_REPLY_MAX) throw new BadRequestException(`Lời nhắn tối đa ${FEEDBACK_REPLY_MAX} ký tự`);
     }
+    const [before] = await this.sql<{ reply: string | null }[]>`select reply from feedback where id = ${id}`;
     const [row] = await this.sql<FeedbackRow[]>`
       update feedback set
         status = coalesce(${(status as string | undefined) ?? null}, status),
@@ -234,6 +242,10 @@ export class FeedbackService {
           else resolved_at end
       where id = ${id} returning *`;
     if (!row) throw new NotFoundException(`Không tìm thấy phản hồi ${id}`);
+    // lời trả lời mới thành tin nhắn trong chủ đề của phản hồi: người dùng thấy ở nút chuông
+    if (reply && reply !== before?.reply) {
+      await this.support.replyToFeedback({ id, userId: Number(row.user_id), runId: row.run_id === null ? null : Number(row.run_id) }, reply);
+    }
     return FeedbackService.dto(row);
   }
 

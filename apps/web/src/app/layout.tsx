@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { Footer } from "@/components/Footer";
 import { Header } from "@/components/Header";
+import { SupportWidget } from "@/components/SupportWidget";
 import { I18nProvider } from "@/i18n/client";
 import { dictFor } from "@/i18n/dict";
 import { getLocale } from "@/i18n/server";
@@ -27,6 +28,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             <main className="app__main">{children}</main>
             <Footer />
           </div>
+          <SupportWidget />
         </I18nProvider>
       </body>
     </html>

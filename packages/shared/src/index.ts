@@ -8,3 +8,4 @@ export * from "./system.js";
 export * from "./metrics.js";
 export * from "./videos.js";
 export * from "./gemini-usage.js";
+export * from "./support.js";

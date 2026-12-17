@@ -29,6 +29,8 @@ import type {
   TxQuery,
   ParamSuggestionDto,
   VideoLookupDto,
+  SupportListDto,
+  SupportThreadDetailDto,
 } from "@media/shared";
 
 export class ApiError extends Error {
@@ -135,6 +137,12 @@ export const api = {
   /** Cấu hình người khác đã chạy cùng video thành công (khác cấu hình của run này). */
   runSuggestion: (id: number) => request<{ suggestion: ParamSuggestionDto | null }>(`/api/runs/${id}/suggestion`),
   sendFeedback: (id: number, body: CreateFeedbackRequest) => request<FeedbackDto>(`/api/runs/${id}/feedback`, post(body)),
+  // ----- Hộp thư hỗ trợ (nút chuông ở góc phải dưới) -----
+  supportThreads: () => request<SupportListDto>("/api/support/threads"),
+  /** Mở chủ đề: server đánh dấu đã đọc. */
+  supportThread: (id: number) => request<SupportThreadDetailDto>(`/api/support/threads/${id}`),
+  supportCreate: (body: string) => request<SupportThreadDetailDto>("/api/support/threads", post({ body })),
+  supportSend: (id: number, body: string) => request<SupportThreadDetailDto>(`/api/support/threads/${id}/messages`, post({ body })),
   stepLog: async (id: number, step: StepKey): Promise<string> => {
     const res = await fetch(`/api/runs/${id}/steps/${step}/log`, { cache: "no-store" });
     if (!res.ok) throw new ApiError(res.status === 404 ? "Bước này chưa có log" : `Lỗi ${res.status}`, res.status);

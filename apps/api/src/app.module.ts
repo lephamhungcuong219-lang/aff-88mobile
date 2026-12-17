@@ -29,6 +29,8 @@ import { AlertsService } from "./system/alerts.service.js";
 import { AlertingExceptionFilter } from "./system/exception.filter.js";
 import { MonitorService } from "./system/monitor.service.js";
 import { RateLimitGuard } from "./system/rate-limit.guard.js";
+import { SupportAdminController, SupportController } from "./support/support.controller.js";
+import { SupportService } from "./support/support.service.js";
 import { VideoLibraryService } from "./videos/library.service.js";
 import { StepCacheService } from "./videos/step-cache.service.js";
 import { VideosService } from "./videos/videos.service.js";
@@ -43,6 +45,8 @@ import { VideosService } from "./videos/videos.service.js";
     PaymentsController,
     AdminSessionController,
     AdminController,
+    SupportController,
+    SupportAdminController,
     HealthController,
   ],
   providers: [
@@ -54,6 +58,7 @@ import { VideosService } from "./videos/videos.service.js";
     ApifyService,
     SettingsService,
     GeminiUsageService,
+    SupportService,
     StorageService,
     BillingService,
     AuthService,

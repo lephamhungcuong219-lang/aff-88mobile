@@ -112,6 +112,18 @@ test.describe("Run thành công, không cảnh báo: chấm sao nhanh", () => {
     await expect(page.locator(".rate--done")).toContainText("Cảm ơn bạn đã chấm 5 sao");
   });
 
+  test("Acme trả lời lần chấm sao: mở lại trang run thấy lời nhắn dưới lời cảm ơn", async ({ page, api }) => {
+    await page.goto("/runs/104/videos");
+    await page.locator(".player video").dispatchEvent("play");
+    await page.locator(".rate").getByRole("radio", { name: "5 sao" }).click();
+    await expect(page.locator(".rate--done")).toContainText("Cảm ơn bạn đã chấm 5 sao");
+    await expect(page.locator(".rate--done .feedback__reply")).toHaveCount(0);
+
+    api.feedback[0]!.reply = "Cảm ơn quý khách hàng đã tin tưởng ạ!"; // admin → Phản hồi → Lưu
+    await page.reload();
+    await expect(page.locator(".rate--done .feedback__reply")).toHaveText("Acme trả lời: Cảm ơn quý khách hàng đã tin tưởng ạ!");
+  });
+
   test("đã xem video nhưng chưa chấm: mở lại trang vẫn hỏi, không bắt xem lại", async ({ page }) => {
     await page.goto("/runs/104/videos");
     await page.locator(".player video").dispatchEvent("play");
@@ -143,6 +155,24 @@ test.describe("Run thành công, không cảnh báo: chấm sao nhanh", () => {
     await page.waitForTimeout(300);
     await expect(page.locator(".rate")).toHaveCount(0);
     expect(api.feedback).toHaveLength(0);
+  });
+
+  test("chưa xem video hoặc đã bấm Để sau: vẫn có nút tự chấm điểm", async ({ page, api }) => {
+    await page.goto("/runs/104/videos");
+    const open = page.getByRole("button", { name: "Chấm điểm lần chạy này" });
+    await expect(open).toBeVisible(); // chưa xem video: thẻ chưa tự hiện nhưng có nút
+    await open.click();
+    await expect(page.locator(".rate")).toContainText("Video lần này thế nào?");
+    await page.locator(".rate").getByRole("button", { name: "Để sau" }).click();
+    await expect(page.locator(".rate")).toHaveCount(0);
+
+    await page.reload();
+    await page.locator(".player video").dispatchEvent("play");
+    await open.click(); // đã bấm Để sau ở run này: chỉ còn nút nhỏ
+    await page.locator(".rate").getByRole("radio", { name: "4 sao" }).click();
+    await expect(page.locator(".rate--done")).toContainText("Cảm ơn bạn đã chấm 4 sao");
+    await expect(open).toHaveCount(0);
+    expect(api.feedback[0]).toMatchObject({ runId: 104, trigger: "success_prompt", ratings: { result: 4 } });
   });
 
   test("run có cảnh báo hoặc thiếu file: không hiện thẻ chấm sao", async ({ page, api }) => {

@@ -5,6 +5,7 @@ import {
   STORAGE_PLANS,
   transferContent,
   type FeedbackDto,
+  type SupportThreadDetailDto,
   type FinalVideoDto,
   type FinalVideosDto,
   type GuideKey,
@@ -88,6 +89,19 @@ export const COMMUNITY_PARAMS = { REORDER_TARGET_VIDEOS: 2, REORDER_MIN_VIDEOS: 
 const COMMUNITY_SUGGESTION: ParamSuggestionDto = { params: COMMUNITY_PARAMS, score: 4.3, avgRating: 4.7, ratings: 3, successes: 3, users: 3, videos: 2, outputS: 30 };
 
 type FakeFeedback = FeedbackDto & { userId: number; context: Record<string, unknown> };
+type FakeSupportMessage = { id: number; author: "user" | "admin"; body: string; createdAt: string };
+/** = support_threads + support_messages */
+type FakeThread = {
+  id: number;
+  feedbackId: number | null;
+  subject: string;
+  status: "open" | "closed";
+  createdAt: string;
+  lastMessageAt: string;
+  userReadAt: string | null;
+  adminReadAt: string | null;
+  messages: FakeSupportMessage[];
+};
 type FakeIncident = { id: number; runId: number; kind: string; detail: Record<string, unknown>; createdAt: string; resolvedAt: string | null };
 
 export class FakeApi {
@@ -116,6 +130,9 @@ export class FakeApi {
   feedback: FakeFeedback[] = [];
   /** = bảng run_incidents */
   incidents: FakeIncident[] = [];
+  /** = bảng support_threads (hộp thư hỗ trợ, nút chuông) */
+  threads: FakeThread[] = [];
+  private tick = 0;
   /** Server lỗi khi gửi phản hồi. */
   failFeedback = false;
   /** Mọi request đã nhận: "METHOD /path". */
@@ -295,6 +312,52 @@ export class FakeApi {
     };
   }
 
+  /** Giờ tăng dần (mỗi lần gọi một giây) để tin chưa đọc so sánh được với mốc đã đọc. */
+  private stamp(): string {
+    return new Date(Date.parse(NOW) + ++this.tick * 1000).toISOString();
+  }
+
+  /** Thêm tin vào chủ đề (= SupportService.addMessage). */
+  supportMessage(th: FakeThread, author: "user" | "admin", body: string) {
+    const at = this.stamp();
+    th.messages.push({ id: th.messages.length + 1 + th.id * 1000, author, body, createdAt: at });
+    th.lastMessageAt = at;
+    if (author === "user") {
+      th.userReadAt = at;
+      th.status = "open";
+    } else th.adminReadAt = at;
+  }
+
+  /** Chủ đề mới (người dùng tự mở, hoặc admin trả lời phản hồi). */
+  supportThread(subject: string, feedbackId: number | null = null): FakeThread {
+    const at = this.stamp();
+    const th: FakeThread = { id: this.threads.length + 1, feedbackId, subject, status: "open", createdAt: at, lastMessageAt: at, userReadAt: null, adminReadAt: null, messages: [] };
+    this.threads.push(th);
+    return th;
+  }
+
+  private threadDto(th: FakeThread, viewer: "user" | "admin"): SupportThreadDetailDto {
+    const readAt = (viewer === "user" ? th.userReadAt : th.adminReadAt) ?? "";
+    const other = viewer === "user" ? "admin" : "user";
+    const f = th.feedbackId === null ? undefined : this.feedback.find((x) => x.id === th.feedbackId);
+    const last = th.messages.at(-1);
+    return {
+      id: th.id,
+      subject: th.subject,
+      status: th.status,
+      feedback: f ? { id: f.id, runId: f.runId, videoIndex: f.videoIndex, trigger: f.trigger, ratings: f.ratings, message: f.message, createdAt: f.createdAt } : null,
+      createdAt: th.createdAt,
+      lastMessageAt: th.lastMessageAt,
+      lastMessage: last ? { author: last.author, body: last.body } : null,
+      unread: th.messages.filter((m) => m.author === other && m.createdAt > readAt).length,
+      messages: th.messages,
+    };
+  }
+
+  private threadList(viewer: "user" | "admin") {
+    return this.threads.toSorted((a, c) => c.lastMessageAt.localeCompare(a.lastMessageAt)).map((th) => this.threadDto(th, viewer));
+  }
+
   /** Phản hồi trả cho người dùng: không có userId / context (giống FeedbackService.dto). */
   private publicFeedback(f: FakeFeedback): FeedbackDto {
     const { userId: _u, context: _c, ...dto } = f;
@@ -406,6 +469,32 @@ export class FakeApi {
       return json({ ok: true });
     }
     if (pathname === "/api/me" && method === "GET") return json(authed() ? this.me() : { user: null, wallet: null });
+
+    // hộp thư hỗ trợ của người dùng (nút chuông)
+    if (pathname.startsWith("/api/support/")) {
+      if (!authed()) return fail(401, "Chưa đăng nhập");
+      const text = typeof b.body === "string" ? b.body.trim() : "";
+      if (pathname === "/api/support/threads" && method === "GET") {
+        const threads = this.threadList("user").map(({ messages: _m, ...th }) => th);
+        return json({ threads, unread: threads.reduce((sum, th) => sum + th.unread, 0) });
+      }
+      if (pathname === "/api/support/threads" && method === "POST") {
+        if (!text) return fail(400, "Tin nhắn trống");
+        const th = this.supportThread(text.length > 120 ? `${text.slice(0, 119)}…` : text);
+        this.supportMessage(th, "user", text);
+        return json(this.threadDto(th, "user"), 201);
+      }
+      if ((m = pathname.match(/^\/api\/support\/threads\/(\d+)(\/messages)?$/))) {
+        const th = this.threads.find((x) => x.id === Number(m![1]));
+        if (!th) return fail(404, "Không tìm thấy chủ đề");
+        if (m[2] && method === "POST") {
+          if (!text) return fail(400, "Tin nhắn trống");
+          this.supportMessage(th, "user", text);
+        }
+        th.userReadAt = this.stamp();
+        return json({ ...this.threadDto(th, "user"), unread: 0 });
+      }
+    }
 
     // admin (trang /acmeemca/kratos): luôn coi như đã đăng nhập admin
     if (pathname.startsWith("/api/acmeemca/kratos/")) {
@@ -536,6 +625,7 @@ export class FakeApi {
             const run = f.runId ? this.runs.get(f.runId)?.detail : undefined;
             return {
               ...f,
+              threadId: this.threads.find((th) => th.feedbackId === f.id)?.id ?? null,
               user: { id: f.userId, name: this.name, phone: PHONE, email: null },
               run: { title: run?.title ?? `Lần chạy thử #${f.runId}`, status: String(f.context.runStatus ?? run?.status ?? "success") },
             };
@@ -549,8 +639,38 @@ export class FakeApi {
           f.status = b.status as FakeFeedback["status"];
           f.resolvedAt = f.status === "resolved" ? (f.resolvedAt ?? new Date().toISOString()) : null;
         }
-        if (b.reply !== undefined) f.reply = typeof b.reply === "string" && b.reply.trim() ? b.reply.trim() : null;
+        if (b.reply !== undefined) {
+          const reply = typeof b.reply === "string" && b.reply.trim() ? b.reply.trim() : null;
+          // lời trả lời mới thành tin trong chủ đề của phản hồi (= SupportService.replyToFeedback)
+          if (reply && reply !== f.reply) {
+            const th = this.threads.find((x) => x.feedbackId === f.id) ?? this.supportThread(`Phản hồi về lần chạy #${f.runId}`, f.id);
+            this.supportMessage(th, "admin", reply);
+          }
+          f.reply = reply;
+        }
         return json(this.publicFeedback(f));
+      }
+      if (sub === "/support/unread") {
+        return json({ unread: this.threadList("admin").filter((th) => th.unread > 0).length });
+      }
+      if (sub === "/support/threads") {
+        const status = q.get("status");
+        const threads = this.threadList("admin")
+          .filter((th) => !status || th.status === status)
+          .map(({ messages: _m, ...th }) => ({ ...th, user: { id: 1, name: this.name, phone: PHONE, email: null } }));
+        return json({ threads, unread: this.threadList("admin").filter((th) => th.unread > 0).length });
+      }
+      if ((m = sub.match(/^\/support\/threads\/(\d+)(\/messages)?$/))) {
+        const th = this.threads.find((x) => x.id === Number(m![1]));
+        if (!th) return fail(404, "Không tìm thấy chủ đề");
+        if (m[2] && method === "POST") {
+          if (typeof b.body !== "string" || !b.body.trim()) return fail(400, "Tin nhắn trống");
+          this.supportMessage(th, "admin", b.body.trim());
+          const f = th.feedbackId === null ? undefined : this.feedback.find((x) => x.id === th.feedbackId);
+          if (f) f.reply = b.body.trim();
+        } else if (method === "PATCH") th.status = b.status === "closed" ? "closed" : "open";
+        th.adminReadAt = this.stamp();
+        return json({ ...this.threadDto(th, "admin"), user: { id: 1, name: this.name, phone: PHONE, email: null } });
       }
       if (sub === "/incidents") return json(this.incidents.filter((i) => q.get("open") !== "1" || !i.resolvedAt).map((i) => ({ ...i, userId: 1, feedbackCount: this.feedback.filter((f) => f.runId === i.runId).length })));
       if ((m = sub.match(/^\/incidents\/(\d+)\/resolve$/))) {

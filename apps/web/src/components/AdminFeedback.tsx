@@ -29,6 +29,8 @@ interface AdminFeedback extends FeedbackDto {
   context: FeedbackContext;
   user: { id: number; name: string; phone: string | null; email: string | null };
   run: { title: string | null; status: string } | null;
+  /** Chủ đề chat của phản hồi (có khi đã trả lời), mở ở tab Tin nhắn. */
+  threadId: number | null;
 }
 
 interface Incident {
@@ -65,7 +67,19 @@ const STATUS_PILL: Record<FeedbackStatus, string> = { new: "adm__pill--bad", see
 
 // ---------------------------------------------------------------- Hộp thư phản hồi
 
-export function FeedbackTab({ run, openUser, openPlaybook, initialTrigger }: { run: Runner; openUser: (id: number) => void; openPlaybook: () => void; initialTrigger?: FeedbackTrigger | "" }) {
+export function FeedbackTab({
+  run,
+  openUser,
+  openPlaybook,
+  openThread,
+  initialTrigger,
+}: {
+  run: Runner;
+  openUser: (id: number) => void;
+  openPlaybook: () => void;
+  openThread: (id: number) => void;
+  initialTrigger?: FeedbackTrigger | "";
+}) {
   const [status, setStatus] = useState<FeedbackStatus | "">("new");
   const [trigger, setTrigger] = useState<FeedbackTrigger | "">(initialTrigger ?? "");
   const [data, setData] = useState<{ items: AdminFeedback[]; total: number } | null>(null);
@@ -173,7 +187,7 @@ export function FeedbackTab({ run, openUser, openPlaybook, initialTrigger }: { r
         ) : (
           <div className="fbx">
             {data.items.map((f) => (
-              <FeedbackItem key={f.id} f={f} run={run} openUser={openUser} onSaved={load} />
+              <FeedbackItem key={f.id} f={f} run={run} openUser={openUser} openThread={openThread} onSaved={load} />
             ))}
           </div>
         )}
@@ -203,7 +217,7 @@ export function StatsStrip({ stats }: { stats: FeedbackStats }) {
   );
 }
 
-function FeedbackItem({ f, run, openUser, onSaved }: { f: AdminFeedback; run: Runner; openUser: (id: number) => void; onSaved: () => void }) {
+function FeedbackItem({ f, run, openUser, openThread, onSaved }: { f: AdminFeedback; run: Runner; openUser: (id: number) => void; openThread: (id: number) => void; onSaved: () => void }) {
   const [status, setStatus] = useState<FeedbackStatus>(f.status);
   const [reply, setReply] = useState(f.reply ?? "");
   const dirty = status !== f.status || reply.trim() !== (f.reply ?? "");
@@ -281,7 +295,7 @@ function FeedbackItem({ f, run, openUser, onSaved }: { f: AdminFeedback; run: Ru
         <textarea
           rows={2}
           value={reply}
-          placeholder="Lời nhắn gửi người dùng (hiện ngay dưới phản hồi của họ, ví dụ: đã hoàn tiền video 2, đã sửa lỗi…)"
+          placeholder="Lời nhắn gửi người dùng: thành tin nhắn trong hộp chat (nút chuông) của họ, gắn với phản hồi này, và hiện dưới phản hồi (ví dụ: đã hoàn tiền video 2, đã sửa lỗi…)"
           aria-label={`Trả lời phản hồi ${f.id}`}
           onChange={(e) => setReply(e.target.value)}
         />
@@ -293,6 +307,11 @@ function FeedbackItem({ f, run, openUser, onSaved }: { f: AdminFeedback; run: Ru
         >
           Lưu
         </button>
+        {f.threadId !== null && (
+          <button type="button" className="btn btn--sm" onClick={() => openThread(f.threadId!)}>
+            Mở cuộc trò chuyện
+          </button>
+        )}
       </footer>
     </article>
   );

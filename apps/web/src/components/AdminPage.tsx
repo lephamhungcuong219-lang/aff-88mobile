@@ -13,13 +13,14 @@ import { fileSize } from "@/lib/format";
 import { KEEP_DAYS_PARTS, money, STORAGE_PLANS } from "@/lib/pricing";
 import type { AcmeCostBreakdown, FeedbackTrigger } from "@media/shared";
 import { FeedbackTab, PlaybookTab, StatsStrip, type FeedbackStats } from "./AdminFeedback";
+import { SupportTab } from "./AdminSupport";
 import { MetricsTab } from "./AdminMetrics";
 import { VideosTab } from "./AdminVideos";
 import { SystemTab } from "./AdminSystem";
 import { GeminiUsageTab } from "./AdminGeminiUsage";
 
-type Tab = "overview" | "metrics" | "ux" | "feedback" | "users" | "runs" | "videos" | "orders" | "keys" | "ai" | "system" | "audit";
-const TABS: Tab[] = ["overview", "metrics", "ux", "feedback", "users", "runs", "videos", "orders", "keys", "ai", "system", "audit"];
+type Tab = "overview" | "metrics" | "ux" | "feedback" | "support" | "users" | "runs" | "videos" | "orders" | "keys" | "ai" | "system" | "audit";
+const TABS: Tab[] = ["overview", "metrics", "ux", "feedback", "support", "users", "runs", "videos", "orders", "keys", "ai", "system", "audit"];
 /** "#ux", "#feedback"…: mở thẳng tab đó (gửi link cho nhân viên). */
 const tabFromHash = (): Tab => {
   const h = typeof window === "undefined" ? "" : window.location.hash.slice(1);
@@ -86,6 +87,8 @@ export function AdminPage() {
   const [userId, setUserId] = useState<number | null>(null);
   const [inboxTrigger, setInboxTrigger] = useState<FeedbackTrigger | "">("");
   const [newFeedback, setNewFeedback] = useState<number | null>(null);
+  const [unreadSupport, setUnreadSupport] = useState(0);
+  const [threadId, setThreadId] = useState<number | null>(null);
   const setTab = useCallback((next: Tab) => {
     setTabState(next);
     window.history.replaceState(window.history.state, "", next === "overview" ? window.location.pathname : `#${next}`);
@@ -134,12 +137,29 @@ export function AdminPage() {
     );
   }, [authed, tab]);
 
+  // số chủ đề có tin người dùng chưa đọc: hiện trên tab Tin nhắn, kiểm tra lại mỗi 30 giây
+  useEffect(() => {
+    if (!authed) return;
+    const load = () =>
+      adm<{ unread: number }>("/support/unread").then(
+        (s) => setUnreadSupport(s.unread),
+        () => undefined,
+      );
+    void load();
+    const timer = setInterval(load, 30_000);
+    return () => clearInterval(timer);
+  }, [authed, tab]);
+
   if (authed === null) return <div className="adm">Đang tải…</div>;
   if (!authed) return <Login onDone={() => setAuthed(true)} />;
 
   const openUser = (id: number) => {
     setUserId(id);
     setTab("users");
+  };
+  const openThread = (id: number) => {
+    setThreadId(id);
+    setTab("support");
   };
   const openInbox = (trigger: FeedbackTrigger | "") => {
     setInboxTrigger(trigger);
@@ -168,6 +188,7 @@ export function AdminPage() {
               ["metrics", "Chỉ số MVP"],
               ["ux", "Trải nghiệm người dùng"],
               ["feedback", newFeedback ? `Phản hồi (${newFeedback} mới)` : "Phản hồi"],
+              ["support", unreadSupport ? `Tin nhắn (${unreadSupport} chưa đọc)` : "Tin nhắn"],
               ["users", "Người dùng"],
               ["runs", "Run / video"],
               ["videos", "Kho video"],
@@ -191,7 +212,8 @@ export function AdminPage() {
       {tab === "overview" && <OverviewTab run={run} openTab={setTab} />}
       {tab === "metrics" && <MetricsTab run={run} openUser={openUser} />}
       {tab === "ux" && <PlaybookTab openInbox={openInbox} />}
-      {tab === "feedback" && <FeedbackTab key={inboxTrigger} run={run} openUser={openUser} openPlaybook={() => setTab("ux")} initialTrigger={inboxTrigger} />}
+      {tab === "feedback" && <FeedbackTab key={inboxTrigger} run={run} openUser={openUser} openPlaybook={() => setTab("ux")} openThread={openThread} initialTrigger={inboxTrigger} />}
+      {tab === "support" && <SupportTab key={threadId ?? "list"} run={run} openUser={openUser} initialThread={threadId} />}
       {tab === "users" && <UsersTab run={run} userId={userId} setUserId={setUserId} />}
       {tab === "runs" && <RunsTab run={run} openUser={openUser} />}
       {tab === "videos" && <VideosTab run={run} />}

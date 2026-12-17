@@ -467,4 +467,37 @@ export const MIGRATIONS: string[] = [
   alter table users add column role text not null default 'user';
   alter table runs add column probe boolean not null default false;
   `,
+  // 24: hộp thư hỗ trợ (packages/shared support.ts): chủ đề chat giữa người dùng và Acme, có thể gắn với một phản hồi
+  // (admin trả lời phản hồi thì lời trả lời thành tin nhắn trong chủ đề đó). user_read_at / admin_read_at: mỗi bên đọc
+  // tới đâu, để đếm tin chưa đọc. Phản hồi đã được trả lời trước đây chuyển thành chủ đề có sẵn tin của Acme.
+  `
+  create table support_threads (
+    id               bigserial primary key,
+    user_id          bigint not null references users(id) on delete cascade,
+    feedback_id      bigint unique references feedback(id) on delete set null,
+    subject          text not null,
+    status           text not null default 'open',
+    created_at       timestamptz not null default now(),
+    last_message_at  timestamptz not null default now(),
+    user_read_at     timestamptz,
+    admin_read_at    timestamptz
+  );
+  create index support_threads_user_idx on support_threads (user_id, last_message_at desc);
+  create index support_threads_last_idx on support_threads (last_message_at desc);
+  create table support_messages (
+    id          bigserial primary key,
+    thread_id   bigint not null references support_threads(id) on delete cascade,
+    author      text not null,
+    body        text not null,
+    created_at  timestamptz not null default now()
+  );
+  create index support_messages_thread_idx on support_messages (thread_id, id);
+  insert into support_threads (user_id, feedback_id, subject, last_message_at, admin_read_at)
+    select f.user_id, f.id,
+           case when f.run_id is null then 'Phản hồi của bạn' else 'Phản hồi về lần chạy #' || f.run_id end,
+           now(), now()
+    from feedback f where f.reply is not null;
+  insert into support_messages (thread_id, author, body)
+    select t.id, 'admin', f.reply from support_threads t join feedback f on f.id = t.feedback_id;
+  `,
 ];

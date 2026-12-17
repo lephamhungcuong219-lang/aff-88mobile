@@ -27,6 +27,7 @@ export const RATE_RULES: RateRule[] = [
   { name: "run-create", match: /^POST \/api\/runs(\/\d+\/(resume|rerun))?$/, limit: 20, windowMs: 10 * MINUTE },
   { name: "topup", match: /^POST \/api\/billing\/(topups|storage-pack)/, limit: 20, windowMs: 10 * MINUTE },
   { name: "feedback", match: /^POST \/api\/runs\/\d+\/feedback$/, limit: 30, windowMs: 10 * MINUTE },
+  { name: "support", match: /^POST \/api\/support\/threads(\/\d+\/messages)?$/, limit: 30, windowMs: 10 * MINUTE },
 ];
 /** Mọi request (trừ webhook thanh toán và health): rộng, chỉ chặn script gọi dồn. */
 export const RATE_ALL: RateRule = { name: "all", match: /^/, limit: 600, windowMs: MINUTE };

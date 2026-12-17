@@ -329,6 +329,10 @@ export function QuickRating({ runId, engaged: engagedNow }: { runId: number; eng
   }, [engagedNow, runId]);
   const [state, setState] = useState<"loading" | "ask" | "low" | "done" | "hidden">("loading");
   const [stars, setStars] = useState(0);
+  /** Người dùng tự bấm "Chấm điểm lần chạy này": hiện thẻ dù chưa xem video. */
+  const [opened, setOpened] = useState(false);
+  /** Lời nhắn Acme gửi lại cho lần chấm này (admin → Phản hồi), hiện dưới lời cảm ơn. */
+  const [reply, setReply] = useState<string | null>(null);
   const [hover, setHover] = useState(0);
   const [issues, setIssues] = useState<FeedbackIssue[]>([]);
   const [message, setMessage] = useState("");
@@ -343,6 +347,7 @@ export function QuickRating({ runId, engaged: engagedNow }: { runId: number; eng
         const rated = list.find((f) => f.trigger === "success_prompt");
         if (rated) {
           setStars(rated.ratings.result ?? 0);
+          setReply(rated.reply);
           setState("done");
         } else setState(shouldPrompt(runId) ? "ask" : "hidden");
       },
@@ -374,7 +379,26 @@ export function QuickRating({ runId, engaged: engagedNow }: { runId: number; eng
     }
   };
 
-  if (state === "loading" || state === "hidden" || (state === "ask" && !engaged)) return null;
+  if (state === "loading") return null;
+  // chưa tới lúc tự hỏi (chưa xem / tải, đã bấm "Để sau", đang nghỉ hỏi): vẫn để một nút nhỏ cho người muốn tự chấm
+  if (state === "hidden" || (state === "ask" && !engaged && !opened)) {
+    return (
+      <button
+        type="button"
+        className="btn btn--sm rate__open"
+        data-guide="rate"
+        onClick={() => {
+          setOpened(true);
+          setState("ask");
+        }}
+      >
+        <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden>
+          <path d="M10 1.8l2.5 5.2 5.7.8-4.1 4 1 5.7L10 14.8l-5.1 2.7 1-5.7-4.1-4 5.7-.8z" fill="currentColor" />
+        </svg>
+        {t.feedback.rate.open}
+      </button>
+    );
+  }
 
   if (state === "done") {
     return (
@@ -384,7 +408,14 @@ export function QuickRating({ runId, engaged: engagedNow }: { runId: number; eng
             <path d="M3 7.2L5.8 10L11 4.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
         </span>
-        <span>{t.feedback.rate.thanks(stars)}</span>
+        <div className="rate__done-text">
+          <span>{t.feedback.rate.thanks(stars)}</span>
+          {reply && (
+            <span className="feedback__reply">
+              <b>{t.feedback.replyFrom}</b> {reply}
+            </span>
+          )}
+        </div>
       </section>
     );
   }
