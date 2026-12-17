@@ -264,7 +264,7 @@ export function ResultsPage() {
               {!run && <span className="skel skel--text" style={{ width: 240, margin: "8px 0" }} />}
               {run && PARAMS.map((p) => {
                 const v = run.params[p.key];
-                if (v === undefined) return null;
+                if (v === undefined || (p.devOnly && account?.user?.role !== "dev")) return null;
                 const shown = typeof v === "boolean" ? (v ? t.common.on : t.common.off) : p.kind === "enum" ? enumLabel(p.key, String(v), t) : String(v);
                 return (
                   <div key={p.key}>

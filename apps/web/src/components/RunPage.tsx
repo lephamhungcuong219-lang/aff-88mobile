@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { applySuggestion, errorKind, isAiOutputError, isGeminiStep, lighterParams, PARAMS, runsLeft, STEPS, type GuideKey, type ParamSuggestionDto, type ParamValues, type RunDetailDto, type RunQueueDto, type RunStepDto, type StepKey } from "@media/shared";
+import { cancelFee, errorKind, FREE_CANCELS_PER_WEEK, isAiOutputError, isGeminiStep, lighterParams, PARAMS, runsLeft, STEPS, type GuideKey, type ParamValues, type RunDetailDto, type RunQueueDto, type RunStepDto, type StepKey } from "@media/shared";
 import { api, ApiError } from "@/client/api";
 import { useNow, type LogLine } from "@/client/hooks";
 import { rememberRun } from "@/client/run-cache";
@@ -30,6 +30,8 @@ function progressNote(t: ReturnType<typeof useT>, raw: string): string {
 }
 
 const isDone = (s: RunStepDto) => s.status === "success" || s.status === "reused";
+/** Lần chạy thứ mấy của bước trong chuỗi chạy tiếp: các run trước + số lần trong run này. */
+const attemptNo = (run: RunDetailDto, s: RunStepDto) => (run.retry?.prior?.[s.key] ?? 0) + (s.attempts ?? 1);
 
 export function RunPage({ id }: { id: number }) {
   const t = useT();
@@ -54,25 +56,23 @@ export function RunPage({ id }: { id: number }) {
   const active = run?.status === "running" || run?.status === "queued";
   const now = useNow(!!active);
 
+  // Phí nếu bấm huỷ lúc này (server tính lại lúc bấm, BillingService.settleCancel): mỗi bước Gemini của chính run đã
+  // xong mất một khoản, trừ khi còn lượt huỷ miễn phí của tuần. Chỉ run dùng key của Acme. null: huỷ không mất gì.
+  const geminiDone = run ? run.steps.filter((s) => s.status === "success" && isGeminiStep(s.key)).length : 0;
+  const freeCancelsLeft = account?.wallet?.freeCancelsLeft ?? 0;
+  const cancelQuote =
+    active && geminiDone > 0 && run?.billing?.keyMode === "acme"
+      ? { fee: freeCancelsLeft > 0 ? 0 : cancelFee(geminiDone), freeLeft: freeCancelsLeft, steps: geminiDone }
+      : null;
+  // huỷ tốn một lượt miễn phí hoặc tiền: hỏi lại trước, nói rõ mất gì và còn bao nhiêu lượt
+  const [confirmCancel, setConfirmCancel] = useState(false);
+
   // Run kết thúc: server đã tính phí / nhả credit giữ chỗ, tải lại số dư trên header
   const ended = !!run && !active;
   useEffect(() => {
     if (ended) void refreshAccount();
   }, [ended]);
 
-  // Run lỗi ở bước AI vì kế hoạch / lời thoại không đạt (thường do tham số không hợp thời lượng video): người khác đã chạy
-  // cùng video thành công với cấu hình nào (apps/api videos/suggestions.ts). null: chưa có, dùng cấu hình nhẹ hơn như cũ.
-  const [suggestion, setSuggestion] = useState<ParamSuggestionDto | null>(null);
-  const fitFailed = run?.status === "failed" && run.steps.some((x) => x.status === "failed" && isGeminiStep(x.key) && isAiOutputError(x.errorCode ?? run.errorCode));
-  const runId = run?.id;
-  useEffect(() => {
-    if (!fitFailed || !runId) return;
-    let live = true;
-    api.runSuggestion(runId).then((r) => live && setSuggestion(r.suggestion), () => undefined);
-    return () => {
-      live = false;
-    };
-  }, [fitFailed, runId]);
 
   // Run chạy xong ngay trước mắt người dùng (trang đã thấy nó đang chạy): mở luôn tab Video.
   // Mở lại một run đã xong thì ở lại trang tiến độ, xem video qua nút "Xem n video" / tab Video.
@@ -197,8 +197,24 @@ export function RunPage({ id }: { id: number }) {
           <RunHeading run={run} />
           <div className="phead__actions">
             {active && (
-              <button type="button" className="btn btn--danger" disabled={busy} onClick={() => act(() => api.cancel(run.id))}>
+              <button
+                type="button"
+                className="btn btn--danger"
+                disabled={busy}
+                title={run.billing?.keyMode === "acme" ? t.run.cancelPolicy(money(cancelFee(1)), FREE_CANCELS_PER_WEEK) : undefined}
+                onClick={() => (cancelQuote ? setConfirmCancel(true) : act(() => api.cancel(run.id)))}
+              >
                 {busy ? t.run.cancelling : t.run.cancel}
+                {!busy && run.billing?.keyMode === "acme" && (
+                  // key của Acme: luôn cho thấy còn mấy lượt huỷ miễn phí, kể cả khi huỷ lúc này chưa mất gì
+                  <span className="btn__note" data-testid="cancel-fee">
+                    {!cancelQuote
+                      ? t.run.cancelNoCost(freeCancelsLeft, FREE_CANCELS_PER_WEEK)
+                      : cancelQuote.fee > 0
+                        ? t.run.cancelLose(money(cancelQuote.fee))
+                        : t.run.cancelFree(cancelQuote.freeLeft, FREE_CANCELS_PER_WEEK)}
+                  </span>
+                )}
                 <StopIcon />
               </button>
             )}
@@ -295,17 +311,6 @@ export function RunPage({ id }: { id: number }) {
                 <b>{t.run.blockedTitle(t.steps[blockedStep].label, run.retry.limit)}.</b> {t.run.blockedBody(run.retry.limit)}
               </span>
             )}
-            {suggestion && !blockedStep && (
-              <span className="callout banner__suggest" data-testid="run-suggestion">
-                <span className="callout__title">{t.run.suggestTitle}</span>
-                <span>{t.run.suggestBody(suggestion.avgRating, suggestion.users)}</span>
-                <span>
-                  <Link href={homeAgain} className="btn btn--sm btn--primary">
-                    {t.run.suggestCta}
-                  </Link>
-                </span>
-              </span>
-            )}
             {!reporting && (
               <span className={`banner__report${failedKind === "system" ? " is-system" : ""}`}>
                 <button type="button" className={`btn btn--sm${failedKind === "system" ? " btn--primary" : ""}`} data-guide="run-failed-feedback" onClick={report}>
@@ -329,10 +334,46 @@ export function RunPage({ id }: { id: number }) {
             />
           </div>
         )}
+        {confirmCancel && cancelQuote && active && (
+          <Dialog onClose={() => setConfirmCancel(false)} size="sm" labelledBy="cancel-title">
+            <h2 className="dialog__title" id="cancel-title">
+              {t.run.cancelConfirmTitle}
+            </h2>
+            <p className="dialog__body" data-testid="cancel-confirm">
+              {cancelQuote.fee > 0
+                ? t.run.cancelConfirmFee(cancelQuote.steps, money(cancelQuote.fee), FREE_CANCELS_PER_WEEK)
+                : t.run.cancelConfirmFree(cancelQuote.steps, cancelQuote.freeLeft, FREE_CANCELS_PER_WEEK, money(cancelFee(1)))}
+            </p>
+            <div className="dialog__actions">
+              <button type="button" className="btn" onClick={() => setConfirmCancel(false)}>
+                {t.run.keepRunning}
+              </button>
+              <button
+                type="button"
+                className="btn btn--danger"
+                disabled={busy}
+                onClick={() => {
+                  setConfirmCancel(false);
+                  void act(() => api.cancel(run.id));
+                }}
+              >
+                {cancelQuote.fee > 0 ? t.run.cancelPay(money(cancelQuote.fee)) : t.run.cancelUseFree}
+              </button>
+            </div>
+          </Dialog>
+        )}
         {(run.status === "cancelled" || run.status === "interrupted") && (
           <div className={`banner${run.status === "interrupted" ? " banner--warning" : ""}`}>
             <span className="banner__title">{run.status === "interrupted" ? t.status.run.interrupted : t.run.cancelledTitle}</span>
-            <span>{run.status === "interrupted" ? describeError(t, "E_INTERRUPTED")!.title : t.run.cancelledBody}</span>
+            <span>
+              {run.status === "interrupted"
+                ? describeError(t, "E_INTERRUPTED")!.title
+                : run.billing?.charged
+                  ? t.run.cancelledCharged(money(run.billing.charged - run.billing.refunded), run.billing.cancelGeminiSteps ?? 0)
+                  : run.billing?.cancelFree
+                    ? t.run.cancelledFreeUsed(account?.wallet?.freeCancelsLeft ?? 0)
+                    : t.run.cancelledBody}
+            </span>
           </div>
         )}
         {run.status === "success" && (
@@ -363,7 +404,6 @@ export function RunPage({ id }: { id: number }) {
           run={run}
           step={blockedStep}
           href={homeAgain}
-          suggestion={suggestion}
           salvage={salvage}
           busy={busy}
           onSalvage={salvageRun}
@@ -431,6 +471,9 @@ function Summary({ run, account, elapsed, doneCount, queue }: { run: RunDetailDt
       value: billing && billing.held === 0 && billing.freeVideosHeld > 0 ? t.common.free : billing?.held ? t.run.upTo(money(billing.held)) : maxVideos > 0 ? t.run.upTo(money(maxVideos * price)) : `${money(price)} / video`,
       note: t.run.chargedAtEnd,
     };
+  } else if (run.status === "cancelled" && billing?.cancelGeminiSteps) {
+    const amount = (billing.charged ?? 0) - billing.refunded;
+    charge = { label: t.run.charged, value: money(amount), note: billing.cancelFree ? t.run.cancelFreeNote : t.run.cancelFeeNote(billing.cancelGeminiSteps) };
   } else {
     charge = { label: t.run.charge, value: money(0), note: t.run.failedFree };
   }
@@ -454,13 +497,25 @@ function Summary({ run, account, elapsed, doneCount, queue }: { run: RunDetailDt
       <div className="stat">
         <span className="stat__label">{t.run.keys}</span>
         <span className="stat__value">{keys === "acme" ? t.run.acmeKeys : t.run.yourKeys}</span>
-        <span className="stat__note">{t.run.keysNote}</span>
+        <span className="stat__note">{run.probe ? t.run.probeNote : t.run.keysNote}</span>
       </div>
       <div className="stat">
         <span className="stat__label">{charge.label}</span>
-        <span className="stat__value">{charge.value}</span>
-        <span className="stat__note">{charge.note}</span>
+        <span className="stat__value">{run.probe ? money(0) : charge.value}</span>
+        <span className="stat__note">{run.probe ? t.run.probeNote : charge.note}</span>
       </div>
+      {run.aiCost && (
+        // chỉ API trả trường này cho tài khoản Dev và admin: người dùng thường chỉ thấy số tiền bị trừ
+        <div className="stat stat--wide" data-testid="ai-cost">
+          <span className="stat__label">{t.run.aiCost}</span>
+          <span className="stat__value">{money(run.aiCost.vnd)}</span>
+          <span className="stat__note">
+            {t.run.aiCostCalls(run.aiCost.calls)}
+            {run.aiCost.steps.map((s) => ` · ${t.steps[s.step].label} ${t.run.aiCostAttempt(s.attempt)}: ${money(s.vnd)}`).join("")}
+            {run.aiCost.unpriced.length > 0 && ` · ${t.run.aiCostUnpriced(run.aiCost.unpriced.join(", "))}`}
+          </span>
+        </div>
+      )}
     </div>
   );
 }
@@ -548,11 +603,20 @@ function Workflow({ run, selected, onSelect, now, queue }: { run: RunDetailDto; 
                           <StatusFailed />
                         </span>
                       ))}
-                    {state === "is-running" && (
-                      <span className="node__status node__status--spin">
-                        <StatusRunning />
-                      </span>
-                    )}
+                    {state === "is-running" &&
+                      (isGeminiStep(s.key) ? (
+                        // bước AI: giữa vòng xoay là số thứ tự lần chạy hiện tại trong chuỗi (gồm cả lần app tự chạy lại)
+                        <span className="node__status node__attempt" title={t.run.attemptBadge(attemptNo(run, s))} data-testid={`attempt-${s.key}`}>
+                          <span className="node__status--spin">
+                            <StatusRunning />
+                          </span>
+                          <b>{attemptNo(run, s)}</b>
+                        </span>
+                      ) : (
+                        <span className="node__status node__status--spin">
+                          <StatusRunning />
+                        </span>
+                      ))}
                     {state === "is-running" && (
                       <span className="node__progress">
                         <i style={{ width: `${pct ?? 60}%` }} />
@@ -566,7 +630,9 @@ function Workflow({ run, selected, onSelect, now, queue }: { run: RunDetailDto; 
                       : state === "is-done" || state === "is-running"
                         ? s.status === "reused"
                           ? t.status.step.reused
-                          : duration(ms)
+                          : s.fromCache && s.status === "success"
+                            ? t.run.fromCacheShort
+                            : duration(ms)
                         : s.waitingFor
                           ? t.run.waitingSlot(s.waitingFor, queue?.kind === "step" && queue.step === s.key ? queue.position : null)
                           : t.status.step[s.status]}
@@ -665,6 +731,11 @@ function StepDetail(props: {
           </p>
         )}
         {(step.attempts ?? 1) > 1 && <p className="detail__note">{t.run.autoRetried((step.attempts ?? 1) - 1)}</p>}
+        {step.fromCache && step.status === "success" && (
+          <p className="detail__note" data-testid="step-from-cache">
+            {t.run.fromCacheNote}
+          </p>
+        )}
         {run.salvageStep === step.key && step.status !== "pending" && <p className="detail__note">{t.run.salvagedNote}</p>}
         <div className="facts">
           <div className="fact">
@@ -767,23 +838,21 @@ function BlockedDialog(props: {
   run: RunDetailDto;
   step: StepKey;
   href: string;
-  /** Cấu hình người khác đã chạy cùng video thành công: dùng thay cho cấu hình nhẹ hơn tự tính. */
-  suggestion: ParamSuggestionDto | null;
   salvage: { good: number; total: number } | null;
   busy: boolean;
   onSalvage: () => void;
   onClose: () => void;
 }) {
-  const { run, step, href, salvage, onClose, suggestion } = props;
+  const { run, step, href, salvage, onClose } = props;
   const t = useT();
-  const { params, changed } = suggestion ? applySuggestion(run.params, suggestion) : lighterParams(run.params, step);
+  // tham số khác có tỉ lệ thành công cao hơn ở đúng bước đã lỗi (packages/shared retry.ts)
+  const { params, changed } = lighterParams(run.params, step);
   return (
     <Dialog onClose={onClose} labelledBy="blocked-title">
       <h2 className="dialog__title" id="blocked-title">
         {t.run.blockedTitle(t.steps[step].label, run.retry.limit)}
       </h2>
       <p className="dialog__body">{t.run.blockedBody(run.retry.limit)}</p>
-      {suggestion && <p className="dialog__body">{t.run.blockedCommunity(suggestion.avgRating, suggestion.users)}</p>}
       {salvage && <p className="dialog__body">{t.run.salvageBody(t.steps[step].label, salvage.good, salvage.total)}</p>}
       {changed.length > 0 && (
         <div className="callout">
@@ -802,7 +871,7 @@ function BlockedDialog(props: {
           {t.run.blockedLater}
         </button>
         <Link href={href} className={`btn${salvage ? "" : " btn--primary"}`}>
-          {suggestion ? t.run.blockedCommunityCta : t.run.blockedCta}
+          {t.run.blockedCta}
         </Link>
         {salvage && (
           <button type="button" className="btn btn--primary" disabled={props.busy} onClick={props.onSalvage}>

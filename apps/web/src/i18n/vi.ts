@@ -59,10 +59,8 @@ const vi: Dict = {
   },
   footer: { docs: "Tài liệu", about: "Giới thiệu", contact: "Liên hệ", copyright: "© 2025 Acme, Inc." },
   home: {
-    retryPrefill: (id: number) => `Đã điền link và cấu hình nhẹ hơn từ lần chạy #${id}. Xem lại rồi bấm chạy.`,
+    retryPrefill: (id: number) => `Đã điền link của lần chạy #${id}, kèm tham số khác có tỉ lệ thành công cao hơn. Xem lại rồi bấm chạy.`,
     retryChanged: "Đã đổi:",
-    retrySuggested: (id: number) =>
-      `Đã điền link của run #${id}, kèm cấu hình người dùng khác đã chạy thành công cho chính video này. Xem lại rồi chạy.`,
     eyebrow: "DÁN. XỬ LÝ. XONG.",
     title: "Bắt đầu với một link Douyin",
     subtitle: "Dán link video Douyin vào ô bên dưới để tiếp tục.",
@@ -89,7 +87,7 @@ const vi: Dict = {
     seconds: "giây",
     durationHelp: "Tối thiểu ≤ Mục tiêu ≤ Tối đa. Đặt Mục tiêu = 0 để dài bằng video gốc.",
     useAll: "Dùng hết mọi cảnh",
-    useAllHelp: "Bật: cảnh nào cũng phải xuất hiện ít nhất một lần.",
+    useAllHelp: "Bật: AI cố gắng cho mỗi cảnh xuất hiện ít nhất một lần.",
     estimate: "Số video ước tính",
     estimateValue: (n: number) => `Khoảng ${n} video`,
     estimateRange: (low: number, high: number) => `Khoảng ${low}–${high} video`,
@@ -97,16 +95,11 @@ const vi: Dict = {
     originalDuration: "Thời lượng video gốc (giây)",
     useN: (n: number) => `Dùng ${n}`,
     community: {
-      title: "Gợi ý cho video này",
-      body: (videos: number | null, stars: number | null, ratings: number, users: number) =>
-        `${users} người dùng đã chạy thành công chính video này` +
-        (videos ? `, ra ${videos} video` : "") +
-        (stars !== null ? `, được chấm ${stars}★ (${ratings} lượt)` : "") +
-        ".",
-      apply: "Dùng cấu hình này",
-      applied: "Đã áp dụng cấu hình",
-      known: (runs: number) => `Video này đã được chạy ${runs} lần trên Acme, chưa đủ đánh giá để gợi ý cấu hình.`,
       stored: "Video đã có sẵn trên Acme: không phải tải lại.",
+    },
+    probe: {
+      label: "Run đo chi phí (Dev)",
+      help: "Dùng key của Acme, không trừ tiền. Số token và chi phí Gemini của từng lần gọi, kể cả các lần chạy lại, ghi vào tab Chi phí & thu chi AI của trang admin.",
     },
     voice: { title: "Giọng đọc", description: "Chọn giọng, vùng miền và tốc độ đọc." },
     voiceSelection: "Chọn giọng",
@@ -160,6 +153,9 @@ const vi: Dict = {
     originalVolumeHelp: "0 = Tắt âm thanh gốc.",
     tint: "Màu tấm kính phụ đề",
     tints: { dark: "Tối (chữ trắng dễ đọc nhất)", light: "Sáng" },
+    thinkingLevel: "Mức suy nghĩ của Gemini (Dev)",
+    thinkingLevelHelp: "Chỉ tài khoản Dev thấy. Áp dụng cho bước Nấu các cảnh: mức cao nghĩ kỹ hơn nhưng tốn token suy nghĩ hơn.",
+    thinkingLevels: { low: "Thấp (low)", medium: "Vừa (medium, mặc định)", high: "Cao (high)" },
     noSubtitles: "Không có phụ đề",
     gemini: "Gemini",
     autoRetry: "Tự chạy lại khi AI trả lời sai",
@@ -231,7 +227,7 @@ const vi: Dict = {
       `Key của Acme: ${acme} mỗi video, không cần thiết lập gì. Key của bạn: ${own} mỗi video, cộng chi phí AI bạn tự trả cho Apify và Google Gemini; cần lưu cả hai key trong Hồ sơ trước. Tuần đầu, ${free} video đầu tiên chạy bằng key của Acme được miễn phí.`,
     costTitle: "Phí được tính thế nào",
     costBody: (weekly: string) =>
-      `Đây là phí ước tính. Khi bắt đầu chạy, Acme giữ tạm credit cho số video tối đa; chạy xong chỉ trừ theo số video thành phẩm và trả phần còn lại về ví. Lần chạy lỗi hoặc bị huỷ không mất phí. Mỗi tuần bạn có ${weekly} credit miễn phí; thiếu credit thì nạp thêm hoặc chuyển sang key của bạn.`,
+      `Đây là phí ước tính. Khi bắt đầu chạy, Acme giữ tạm credit cho số video tối đa; chạy xong chỉ trừ theo số video thành phẩm và trả phần còn lại về ví. Lần chạy lỗi không mất phí; huỷ lần chạy dùng key của Acme sau khi bước AI đã chạy xong mất 1.500đ mỗi bước AI đã xong (mỗi tuần được huỷ miễn phí 2 lần). Mỗi tuần bạn có ${weekly} credit miễn phí; thiếu credit thì nạp thêm hoặc chuyển sang key của bạn.`,
     runTitle: "Chạy thôi",
     runBody:
       "Dán link xong, bấm Chạy (hoặc Ctrl/⌘ + Enter). Lần chạy đầu tiên Acme hỏi bạn đồng ý điều khoản. Sau đó bạn theo dõi từng bước, rồi xem và tải video ở tab Video. Muốn xem lại hướng dẫn này, bấm \"Xem lại hướng dẫn\" ở trang chủ.",
@@ -241,7 +237,7 @@ const vi: Dict = {
     body: "Acme là công cụ hỗ trợ chỉnh sửa video. Bạn hoàn toàn chịu trách nhiệm về quyền và bản quyền của nội dung bạn thêm, chỉnh sửa và đăng tải, kể cả các video Douyin bạn dán vào đây. Acme không chịu trách nhiệm pháp lý về bất kỳ vấn đề bản quyền nào phát sinh từ nội dung đó.",
     chargedTitle: "Cách tính phí",
     chargedBody: (own: string, acme: string) =>
-      `Bạn chỉ trả tiền khi lần chạy hoàn tất và tạo ra video: ${own} mỗi video với key của bạn, ${acme} với key của Acme. Lần chạy lỗi hoặc bị huỷ không mất phí.`,
+      `Bạn chỉ trả tiền khi lần chạy hoàn tất và tạo ra video: ${own} mỗi video với key của bạn, ${acme} với key của Acme. Lần chạy lỗi không mất phí; huỷ lần chạy dùng key của Acme sau khi bước AI đã chạy xong mất 1.500đ mỗi bước AI đã xong (mỗi tuần được huỷ miễn phí 2 lần).`,
     disclaimerLink: "Đọc đầy đủ miễn trừ trách nhiệm, gồm cả cảnh báo trùng lặp",
     agree: "Tôi đã hiểu và đồng ý. Không hiện lại thông báo này.",
     run: "Đồng ý và chạy",
@@ -311,6 +307,19 @@ const vi: Dict = {
     started: (when: string) => `Bắt đầu ${when}`,
     cancel: "Huỷ lần chạy",
     cancelling: "Đang huỷ…",
+    cancelLose: (v: string) => v,
+    cancelFree: (left: number, total: number) => `dùng 1 lượt miễn phí · còn ${left}/${total}`,
+    cancelNoCost: (left: number, total: number) => `chưa mất lượt · còn ${left}/${total} lượt miễn phí`,
+    cancelPolicy: (fee: string, free: number) =>
+      `Huỷ sau khi bước AI đã chạy xong: mất ${fee} cho mỗi bước AI đã xong. Mỗi tuần được huỷ miễn phí ${free} lần.`,
+    cancelConfirmTitle: "Huỷ lần chạy này?",
+    cancelConfirmFree: (steps: number, left: number, total: number, fee: string) =>
+      `${steps} bước AI đã chạy xong. Huỷ lúc này sẽ dùng 1 lượt huỷ miễn phí của tuần (còn ${left}/${total}, huỷ xong còn ${left - 1}). Hết lượt miễn phí, mỗi lần huỷ như vậy mất ${fee} cho mỗi bước AI đã xong.`,
+    cancelConfirmFee: (steps: number, fee: string, total: number) =>
+      `${steps} bước AI đã chạy xong và bạn đã dùng hết ${total} lượt huỷ miễn phí tuần này. Huỷ lúc này sẽ bị trừ ${fee}. Lượt miễn phí được làm mới vào thứ Hai.`,
+    keepRunning: "Tiếp tục chạy",
+    cancelUseFree: "Huỷ, dùng 1 lượt miễn phí",
+    cancelPay: (fee: string) => `Huỷ và trả ${fee}`,
     resumeFrom: (n: number) => `Chạy tiếp từ bước ${n}`,
     editResume: "Sửa cài đặt & chạy tiếp",
     rerunStart: "Chạy lại từ đầu",
@@ -328,6 +337,11 @@ const vi: Dict = {
     acmeKeys: "Key của Acme",
     keysNote: "Apify + Gemini",
     estCharge: "Phí ước tính",
+    probeNote: "Run đo chi phí (Dev): không trừ tiền",
+    aiCost: "Chi phí AI của run (chỉ Dev / admin thấy)",
+    aiCostCalls: (n: number) => `${n} lần gọi Gemini`,
+    aiCostAttempt: (n: number) => `lần ${n}`,
+    aiCostUnpriced: (models: string) => `chưa có giá: ${models}`,
     upTo: (v: string) => `Tối đa ${v}`,
     chargedAtEnd: "Chỉ trừ khi lần chạy hoàn tất",
     planned: (n: number, free: number, price: string) =>
@@ -344,6 +358,11 @@ const vi: Dict = {
     readyBody: (days: number) => `Xem lại video, kiểm tra tiêu đề và lời thoại do AI viết trước khi đăng. Video được lưu ${days} ngày theo gói của bạn.`,
     cancelledTitle: "Đã huỷ lần chạy",
     cancelledBody: "Bạn đã huỷ lần chạy này và không bị trừ phí. Có thể chạy tiếp hoặc chạy lại.",
+    cancelledFreeUsed: (left: number) =>
+      `Bạn đã huỷ lần chạy này bằng một lượt huỷ miễn phí của tuần, không bị trừ phí. Tuần này còn ${left} lượt huỷ miễn phí. Có thể chạy tiếp hoặc chạy lại.`,
+    cancelledCharged: (v: string, n: number) => `Bạn đã huỷ sau khi ${n} bước AI chạy xong nên bị trừ ${v} phí huỷ. Có thể chạy tiếp hoặc chạy lại.`,
+    cancelFreeNote: "Huỷ bằng lượt miễn phí của tuần",
+    cancelFeeNote: (n: number) => `Phí huỷ: ${n} bước AI đã chạy xong`,
     workflow: "Quy trình",
     legend: { done: "Xong", running: "Đang chạy", waiting: "Chờ", failed: "Lỗi" },
     ranFor: "Chạy trong",
@@ -362,25 +381,18 @@ const vi: Dict = {
     connecting: "Đang kết nối…",
     triesLeft: (n: number) => ` · còn ${n} lần`,
     retryHint: (step: string, left: number, limit: number) =>
-      `Mỗi lần chạy “${step}” gọi Gemini 1 lần, tối đa ${limit} lần cho mỗi link (tính cả lần đầu và các lần tự chạy lại): còn ${left} lần. “Chạy tiếp” để Gemini sửa tiếp trên kết quả vừa rồi. Nếu vẫn lỗi, cấu hình nhẹ hơn (ít video hơn, nới quy tắc) dễ thành công hơn và tốn ít phí hơn.`,
+      `Mỗi lần chạy “${step}” gọi Gemini 1 lần, tối đa ${limit} lần cho mỗi link (tính cả lần đầu và các lần tự chạy lại): còn ${left} lần. “Chạy tiếp” để Gemini sửa tiếp trên kết quả vừa rồi. Nếu vẫn lỗi, chạy lại với tham số khác có tỉ lệ thành công cao hơn.`,
     runsLeftBadge: (n: number) => (n > 0 ? `Còn ${n} lần chạy cho link này` : "Hết lượt chạy cho link này"),
     autoRetried: (n: number) => `Đã tự chạy lại ${n} lần`,
+    fromCacheShort: "Có sẵn",
+    attemptBadge: (n: number) => `Đang chạy lần thứ ${n}`,
+    fromCacheNote:
+      "Video này đã được xử lý bước này trước đó (cùng cài đặt), nên Acme dùng lại kết quả có sẵn thay vì chạy lại và chờ máy xử lý. Kết quả của bước này luôn giống nhau với cùng video; các bước AI vẫn chạy mới cho riêng bạn.",
     blockedTitle: (step: string, limit: number) => `“${step}” đã lỗi ${limit} lần`,
     blockedBody: (limit: number) =>
-      `Để kiểm soát lượng dùng Gemini, mỗi bước AI chỉ được chạy tối đa ${limit} lần cho một link (tính cả các lần tự chạy lại). Hãy chạy lại link này từ trang chủ với cấu hình khác — chúng tôi đã chuẩn bị sẵn cấu hình nhẹ hơn, dễ thành công hơn.`,
-    blockedChanges: "Thay đổi đề xuất",
-    blockedCta: "Về trang chủ với cấu hình nhẹ hơn",
-    blockedCommunity: (stars: number | null, users: number) =>
-      `Người dùng khác đã chạy thành công chính video này với cấu hình dưới đây` +
-      (stars !== null ? ` (trung bình ${stars}★, ${users} người)` : ` (${users} người)`) +
-      ".",
-    blockedCommunityCta: "Về trang chủ với cấu hình này",
-    suggestTitle: "Video này đã chạy được với cấu hình khác",
-    suggestBody: (stars: number | null, users: number) =>
-      `${users} người dùng đã chạy thành công chính video này với cấu hình khác` +
-      (stars !== null ? `, được chấm trung bình ${stars}★` : "") +
-      ". Nếu tham số của bạn không hợp với thời lượng video, hãy thử cấu hình của họ.",
-    suggestCta: "Chạy lại với cấu hình này",
+      `Để kiểm soát lượng dùng Gemini, mỗi bước AI chỉ được chạy tối đa ${limit} lần cho một link (tính cả các lần tự chạy lại). Hãy chạy lại link này từ trang chủ với cấu hình khác — chúng tôi đã điền sẵn tham số khác có tỉ lệ thành công cao hơn.`,
+    blockedChanges: "Tham số sẽ đổi",
+    blockedCta: "Chạy lại với tham số khác có tỉ lệ thành công cao hơn",
     blockedLater: "Để sau",
     salvageCta: (good: number, total: number) => `Tiếp tục với ${good}/${total} video đạt`,
     salvageBody: (step: string, good: number, total: number) =>
@@ -708,6 +720,9 @@ const vi: Dict = {
       runAcme: (when: string, n: number, price: string) => `${when} · Key của Acme · ${n} × ${price}`,
       runFailed: (id: number) => `Lần chạy #${id} · lỗi`,
       notCharged: (when: string) => `${when} · không trừ phí`,
+      runCancelled: (id: number) => `Lần chạy #${id} · đã huỷ`,
+      cancelFree: (when: string) => `${when} · lượt huỷ miễn phí của tuần`,
+      cancelFee: (when: string, n: number) => `${when} · phí huỷ, ${n} bước AI đã chạy xong`,
       weekly: "Credit miễn phí hằng tuần",
       weeklyDetail: (when: string, v: string) => `${when} · làm mới về ${v}`,
       storage: (name: string, size: string) => `Gói ${name} · +${size}`,
@@ -854,7 +869,7 @@ const vi: Dict = {
     reportFailedHint: "Lẽ ra phải chạy được? Một phút của bạn giúp chúng tôi sửa nhanh hơn.",
     rate: {
       title: "Video lần này thế nào?",
-      body: "Một chạm thôi, giúp chúng tôi làm video tốt hơn và gợi ý cấu hình tốt cho người khác chạy cùng video này.",
+      body: "Một chạm thôi, giúp chúng tôi làm video tốt hơn.",
       later: "Để sau",
       thanks: (n: number) => (n ? `Cảm ơn bạn đã chấm ${n} sao cho lần chạy này!` : "Cảm ơn bạn đã đánh giá lần chạy này!"),
       lowTitle: "Điều gì chưa ổn?",

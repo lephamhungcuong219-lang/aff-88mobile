@@ -1,4 +1,6 @@
 import {
+  cancelFee,
+  isGeminiStep,
   STEPS,
   STORAGE_PLANS,
   transferContent,
@@ -55,6 +57,10 @@ export interface FakeOptions {
   paid?: number;
   /** Lượt video miễn phí tuần đầu còn lại (mặc định 0: đã qua tuần đầu). */
   freeVideosLeft?: number;
+  /** Lượt huỷ miễn phí còn lại tuần này (mặc định 2). */
+  freeCancelsLeft?: number;
+  /** Tài khoản Dev: tạo được run đo chi phí, thấy chi phí AI của run (mặc định không). */
+  dev?: boolean;
   /** Có sẵn vài phản hồi mẫu cho trang admin (server demo). */
   seedFeedback?: boolean;
   /**
@@ -104,6 +110,8 @@ export class FakeApi {
   runs = new Map<number, FakeRun>();
   unusedScenesPercent = 10;
   freeVideosLeft: number;
+  freeCancelsLeft: number;
+  dev: boolean;
   /** = bảng feedback */
   feedback: FakeFeedback[] = [];
   /** = bảng run_incidents */
@@ -144,6 +152,8 @@ export class FakeApi {
     this.termsAccepted = opts.termsAccepted ?? true;
     this.paid = opts.paid ?? 100_000;
     this.freeVideosLeft = opts.freeVideosLeft ?? 0;
+    this.freeCancelsLeft = opts.freeCancelsLeft ?? 2;
+    this.dev = opts.dev ?? false;
     this.maxActiveRuns = opts.maxActiveRuns;
     this.rateLimited = opts.rateLimited ?? false;
     if (this.paid > 0) this.addTx("topup", this.paid, { method: "vietqr" }, null);
@@ -312,6 +322,26 @@ export class FakeApi {
       bonuses: [],
       storage: { usedBytes: 60 * 1024 * 1024, quotaBytes: quota, packs: this.packs, keepDays: this.packs.length ? 30 : 7 },
       acmeKeysBusy: false,
+      freeCancelsLeft: this.freeCancelsLeft,
+      freeCancelsTotal: 2,
+    };
+  }
+
+  /** Như RunsService.get: chi phí AI của run chỉ gửi cho tài khoản Dev (và admin). */
+  withCost(d: RunDetailDto): RunDetailDto {
+    if (!this.dev) return d;
+    return {
+      ...d,
+      aiCost: {
+        vnd: 9_100,
+        calls: 4,
+        unpriced: [],
+        steps: [
+          { step: "gemini_reorder", attempt: 1, calls: 1, vnd: 3_200 },
+          { step: "gemini_reorder", attempt: 2, calls: 1, vnd: 4_100 },
+          { step: "gemini_voiceover", attempt: 1, calls: 2, vnd: 1_800 },
+        ],
+      },
     };
   }
 
@@ -324,6 +354,7 @@ export class FakeApi {
         phone: PHONE,
         authMethod: "phone",
         preferredKeys: this.preferredKeys,
+        role: this.dev ? "dev" : "user",
         termsAccepted: this.termsAccepted,
         guidesSeen: [...this.seen],
         createdAt: "2026-12-01T00:00:00.000Z",
@@ -384,7 +415,7 @@ export class FakeApi {
       if (sub === "/overview") {
         return json({
           counts: { users: 1, runs: this.runs.size, active_runs: 1, feedback_new: this.feedbackStats().new, open_incidents: this.feedbackStats().openIncidents },
-          acme: { costThisMonth: 120_000, busy: false, acmeMonthlyCap: 2_000_000, acmeKeysPaused: false },
+          acme: { costThisMonth: { total: 120_000, gemini: 100_000, apify: 2_000, legacy: 18_000, unpriced: [] }, busy: false, acmeMonthlyCap: 2_000_000, acmeKeysPaused: false, geminiPrices: { "gemini-3.8-flash": { input: 0.75, output: 3.75, cachedInput: 0.075 } }, usdVnd: 26_000 },
         });
       }
       if (sub === "/feedback/stats") return json(this.feedbackStats());
@@ -424,6 +455,54 @@ export class FakeApi {
       }
       if (sub === "/system/check") return json({ problems: [] });
       if (sub === "/system/alerts/test") return json({ sent: ["telegram"], failed: [] });
+      if (sub === "/economics") {
+        const group = (chains: number, succeeded: number, videos: number, revenueVnd: number, costVnd: number, lostVnd: number, own = false) => {
+          const marginVnd = revenueVnd - (own ? 0 : costVnd);
+          return { chains, succeeded, videos, revenueVnd, costVnd, marginVnd, lostVnd, costPerVideo: videos ? Math.round(costVnd / videos) : null, marginPerVideo: videos ? Math.round(marginVnd / videos) : null };
+        };
+        return json({
+          from: "2026-11-17T17:00:00.000Z",
+          days: Number(q.get("days") ?? 30),
+          usdVnd: 26_000,
+          unpriced: [],
+          price: { acme: 7_000, own: 5_000 },
+          groups: { acme: group(12, 9, 40, 280_000, 96_000, 21_000), own: group(4, 4, 15, 75_000, 30_000, 0, true), probe: group(2, 1, 4, 0, 18_000, 9_000) },
+          attempts: [
+            { step: "gemini_reorder", attempt: 1, calls: 16, ok: 7, failed: 9, costVnd: 51_200, avgVnd: 3_200 },
+            { step: "gemini_reorder", attempt: 2, calls: 9, ok: 6, failed: 3, costVnd: 36_900, avgVnd: 4_100 },
+            { step: "gemini_reorder", attempt: 3, calls: 3, ok: 1, failed: 2, costVnd: 15_600, avgVnd: 5_200 },
+          ],
+          worstChains: [
+            { rootId: 6, runIds: [6, 7], keyMode: "acme", status: "failed", videos: 0, revenueVnd: 0, costVnd: 21_000, marginVnd: -21_000, calls: 3 },
+            { rootId: 8, runIds: [8], keyMode: "acme", status: "success", videos: 5, revenueVnd: 35_000, costVnd: 12_500, marginVnd: 22_500, calls: 6 },
+          ],
+          upcoming: { from: "2027-01-01", costPerVideo: 4_800, marginPerVideo: 2_200 },
+        });
+      }
+      if (sub === "/gemini-usage") {
+        const row = (calls: number, input: number, output: number, thoughts: number, costUsd: number | null) => ({ calls, input, cached: 0, output, thoughts, costUsd });
+        return json({
+          from: "2026-11-17T17:00:00.000Z",
+          days: Number(q.get("days") ?? 30),
+          usdVnd: 26_000,
+          prices: {
+            "gemini-3.8-flash": [
+              { from: null, input: 0.75, output: 3.75, cachedInput: 0.075 },
+              { from: "2027-01-01", input: 1.5, output: 7.5, cachedInput: 0.15 },
+            ],
+          },
+          unpriced: ["gemini-3.8-flash-tts"],
+          total: { acme: row(42, 3_100_000, 210_000, 95_000, null), own: row(12, 900_000, 60_000, 20_000, 0.9525), probe: row(3, 300_000, 20_000, 9_000, 0.33) },
+          byModel: [
+            { model: "gemini-3.8-flash", keyMode: "acme", ...row(30, 3_000_000, 150_000, 95_000, 3.16875) },
+            { model: "gemini-3.8-flash-tts", keyMode: "acme", ...row(12, 100_000, 60_000, 0, null) },
+          ],
+          byStep: [{ step: "gemini_reorder", keyMode: "acme", ...row(10, 2_600_000, 60_000, 80_000, 2.475) }],
+          byAcmeKey: [{ acmeKeyId: 1, hint: "…a1b2", label: "tài khoản 1", ...row(42, 3_100_000, 210_000, 95_000, null) }],
+          byDay: [{ day: "2026-12-16", acme: row(42, 3_100_000, 210_000, 95_000, null), own: row(12, 900_000, 60_000, 20_000, 0.9525), probe: row(3, 300_000, 20_000, 9_000, 0.33) }],
+          topRuns: [{ runId: 106, keyMode: "acme", status: "success", videos: 4, ...row(5, 400_000, 20_000, 9_000, 0.4) }],
+        });
+      }
       if (sub === "/settings" && method === "GET") return json({ acmeMonthlyCap: 500_000, acmeKeysPaused: false, pipelineConcurrency: this.concurrency, unusedScenesPercent: this.unusedScenesPercent });
       if (sub === "/settings" && method === "PUT") {
         this.adminWrites.push({ path: sub, body: b });
@@ -436,6 +515,7 @@ export class FakeApi {
           this.adminWrites.push({ path: sub, body: b });
           if (b.maxActiveRuns !== undefined) this.userMaxActiveRuns = b.maxActiveRuns as number | null;
           if (b.internal !== undefined) this.userInternal = b.internal as boolean;
+          if (b.role !== undefined) this.dev = b.role === "dev";
         }
         const me = this.me();
         return json({
@@ -576,9 +656,12 @@ export class FakeApi {
       if (this.maxActiveRuns !== undefined && active >= this.maxActiveRuns) {
         return fail(429, `Bạn đang có ${active} lần chạy chưa xong`, { code: "E_TOO_MANY_RUNS", active, limit: this.maxActiveRuns });
       }
+      if (b.probe === true && !this.dev) return fail(403, "Chỉ tài khoản Dev được tạo run đo chi phí");
       const id = this.nextRunId++;
       const run = fakeRun(id, "running", []);
       run.detail.sourceUrl = b.sourceUrl;
+      run.detail.probe = b.probe === true;
+      if (b.params && typeof b.params === "object") run.detail.params = b.params as RunDetailDto["params"];
       this.runs.set(id, run);
       return json(run.detail);
     }
@@ -608,7 +691,7 @@ export class FakeApi {
                   : null,
           });
         case "events":
-          return { status: 200, contentType: "text/event-stream", body: `data: ${JSON.stringify({ type: "snapshot", run: d })}\n\n` };
+          return { status: 200, contentType: "text/event-stream", body: `data: ${JSON.stringify({ type: "snapshot", run: this.withCost(d) })}\n\n` };
         case "videos":
           // giống RunsService.videos: video thiếu file → tự ghi sự cố (mỗi run một lần)
           if (found.videos.videos.some((v) => v.missing) && !this.incidents.some((i) => i.runId === id)) {
@@ -644,9 +727,19 @@ export class FakeApi {
           this.feedback.push(fb);
           return json(this.publicFeedback(fb));
         }
-        case "cancel":
+        case "cancel": {
+          // như BillingService.settleCancel: bước Gemini đã xong lúc bấm, lượt miễn phí của tuần rồi mới tính phí
+          const gemini = d.billing?.keyMode === "acme" ? d.steps.filter((x) => x.status === "success" && isGeminiStep(x.key)).length : 0;
           setStatus(d, "cancelled");
+          if (d.billing) {
+            const free = gemini > 0 && this.freeCancelsLeft > 0;
+            const fee = gemini > 0 && !free ? cancelFee(gemini) : 0;
+            if (free) this.freeCancelsLeft--;
+            if (fee) this.paid -= fee;
+            d.billing = { ...d.billing, held: 0, charged: fee, chargedVideos: 0, cancelGeminiSteps: gemini, cancelFree: free };
+          }
           return json(d);
+        }
         case "resume":
         case "rerun":
           setStatus(d, "running");
@@ -662,7 +755,7 @@ export class FakeApi {
         this.runs.delete(id);
         return json({ files: "all", freedBytes: 90_000_000 });
       }
-      return json(d);
+      return json(this.withCost(d));
     }
     // file video, ảnh thu nhỏ, mọi thứ khác: không cần cho test
     return { status: 404, contentType: "text/plain", body: "" };
@@ -711,6 +804,7 @@ function step(key: string, order: number, status: StepStatus): RunStepDto {
     lastLog: null,
     attempts: null,
     waitingFor: null,
+    fromCache: false,
   };
 }
 
@@ -766,6 +860,8 @@ function fakeRun(id: number, status: RunStatus, videos: FinalVideoDto[]): FakeRu
       freeVideosHeld: 0,
       plannedVideos: null,
       refunded: 0,
+      cancelGeminiSteps: null,
+      cancelFree: false,
       keptUntil: status === "success" ? "2026-12-30T00:00:00.000Z" : null,
       partsKeptUntil: null,
       filesDeletedAt: null,
@@ -774,7 +870,7 @@ function fakeRun(id: number, status: RunStatus, videos: FinalVideoDto[]): FakeRu
     context: { title: `Lần chạy thử #${id}`, durationS: 60 },
     result: null,
     steps: [],
-    retry: { limit: 3, runs: {} },
+    retry: { limit: 3, runs: {}, prior: {} },
   } as unknown as RunDetailDto;
   setStatus(detail, status);
   if (finished) detail.finishedAt = "2026-12-10T00:10:00.000Z";

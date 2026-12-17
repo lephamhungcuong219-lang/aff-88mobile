@@ -42,6 +42,11 @@ export interface RetryInfoDto {
   /** Số lần bước đã thực sự chạy trong chuỗi, kể cả các lần app tự chạy lại (không tính "reused" / "skipped"). */
   runs: Partial<Record<StepKey, number>>;
   /**
+   * Như `runs` nhưng không tính run đang xem: các lần chạy của những run trước trong chuỗi. Không đổi trong lúc run
+   * chạy, nên lần đang chạy của một bước = prior + attempts của bước (attempts cập nhật trực tiếp qua SSE).
+   */
+  prior: Partial<Record<StepKey, number>>;
+  /**
    * Bước Gemini đã fail ở run này và đã hết lượt chạy lại: chuỗi bị khoá, không "Chạy tiếp" / "Chạy lại" cùng
    * cấu hình được nữa. null = còn được chạy tiếp.
    */

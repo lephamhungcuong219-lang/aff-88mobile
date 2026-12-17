@@ -42,6 +42,17 @@ export const KEEP_DAYS_FREE = 7;
 export const KEEP_DAYS_PACK = 30;
 /** File thành phần (mọi thứ trừ video final và log) được giữ tối đa bấy nhiêu ngày sau khi run xong, mọi tài khoản. */
 export const KEEP_DAYS_PARTS = 7;
+/**
+ * Phí huỷ (chỉ run dùng key của Acme): người dùng tự huỷ run sau khi một số bước Gemini của chính run đó đã chạy xong (bước dùng lại kết quả cũ
+ * không tính) thì mất CANCEL_FEE_PER_GEMINI_STEP cho mỗi bước như vậy. Mỗi tuần (giờ VN, từ thứ Hai) có
+ * FREE_CANCELS_PER_WEEK lần huỷ miễn phí; chỉ lần huỷ có phí mới dùng lượt miễn phí. Admin huỷ thì không tính.
+ */
+export const CANCEL_FEE_PER_GEMINI_STEP = 1_500;
+export const FREE_CANCELS_PER_WEEK = 2;
+export function cancelFee(geminiStepsDone: number): number {
+  return Math.max(0, geminiStepsDone) * CANCEL_FEE_PER_GEMINI_STEP;
+}
+
 /** Số video tối đa của một run khi "Số video tối đa" = 0 (Gemini tự quyết), để giữ chỗ credit. */
 export const MAX_VIDEOS_PER_RUN = 10;
 /** Đơn nạp chưa trả hết hạn sau (phút). */
@@ -106,6 +117,8 @@ export const GUIDE_KEYS = [
 ] as const;
 export type GuideKey = (typeof GUIDE_KEYS)[number];
 
+export type UserRole = "user" | "dev";
+
 export interface UserDto {
   id: number;
   name: string;
@@ -113,6 +126,8 @@ export interface UserDto {
   phone: string | null;
   authMethod: AuthMethod;
   preferredKeys: KeyMode;
+  /** "dev": được tạo run đo chi phí (key Acme, không thu tiền, số liệu ở trang admin). */
+  role: UserRole;
   /** Đã đồng ý điều khoản trước lần chạy đầu tiên. */
   termsAccepted: boolean;
   /** Hướng dẫn (guided popover) đã bấm xác nhận: không hiện lại. */
@@ -167,6 +182,9 @@ export interface WalletDto {
   storage: StorageDto;
   /** Key của Acme đang tạm dừng (chạm trần chi phí tháng hoặc admin tắt). */
   acmeKeysBusy: boolean;
+  /** Lượt huỷ miễn phí còn lại tuần này (CANCEL_FEE_PER_GEMINI_STEP). */
+  freeCancelsLeft: number;
+  freeCancelsTotal: number;
 }
 
 /**
@@ -185,7 +203,8 @@ export interface MeDto {
   wallet: WalletDto;
 }
 
-export type TxKind = "weekly" | "topup" | "run" | "run_failed" | "storage" | "adjust" | "refund";
+/** run_cancel: người dùng huỷ run sau khi đã có bước Gemini chạy xong (phí huỷ, có thể 0 nếu dùng lượt miễn phí). */
+export type TxKind = "weekly" | "topup" | "run" | "run_failed" | "run_cancel" | "storage" | "adjust" | "refund";
 
 export interface TxDto {
   id: number;
@@ -283,6 +302,10 @@ export interface RunBillingDto {
    */
   plannedVideos: number | null;
   refunded: number;
+  /** Run bị người dùng huỷ: số bước Gemini đã xong lúc bấm huỷ (null: không phải người dùng huỷ). */
+  cancelGeminiSteps: number | null;
+  /** Lần huỷ này dùng lượt huỷ miễn phí của tuần (không trừ phí huỷ). */
+  cancelFree: boolean;
   /** Video final được giữ tới lúc này (null: run chưa xong hoặc chưa thành công). */
   keptUntil: string | null;
   /** File thành phần được giữ tới lúc này rồi tự dọn (null: run chưa xong hoặc đã dọn). */

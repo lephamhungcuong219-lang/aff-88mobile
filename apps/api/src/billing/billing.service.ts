@@ -13,12 +13,14 @@ import type { TransactionSql } from "postgres";
 import {
   ACME_AI_COST_PER_VIDEO,
   BONUS_CAP_BASE,
+  FREE_CANCELS_PER_WEEK,
   FIRST_WEEK_DAYS,
   FREE_VIDEOS_FIRST_WEEK,
   ORDER_TTL_MIN,
   TOPUP_MAX,
   TOPUP_MIN,
   WEEKLY_FREE_CREDIT,
+  cancelFee,
   priceFor,
   storagePlan,
   topupBonus,
@@ -180,12 +182,13 @@ export class BillingService {
 
   async wallet(userId: number): Promise<WalletDto> {
     // khoá ví (có thể reset tuần) trong lúc đọc các phần độc lập song song: /api/me hiện trên mọi trang
-    const [w, createdAt, holds, bonuses, acmeKeysBusy] = await Promise.all([
+    const [w, createdAt, holds, bonuses, acmeKeysBusy, freeCancelsUsed] = await Promise.all([
       this.sql.begin((tx) => this.lockWallet(tx as unknown as Tx, userId)),
       this.userCreatedAt(this.sql, userId),
       this.holds(this.sql, userId),
       this.bonuses(userId),
       this.settings.acmeKeysBusy(),
+      this.freeCancelsUsed(this.sql, userId),
     ]);
     const paid = Number(w.paid_balance);
     const free = Number(w.free_balance);
@@ -207,7 +210,17 @@ export class BillingService {
       ...bonuses,
       storage: await this.storage.summary(userId),
       acmeKeysBusy,
+      freeCancelsLeft: Math.max(0, FREE_CANCELS_PER_WEEK - freeCancelsUsed),
+      freeCancelsTotal: FREE_CANCELS_PER_WEEK,
     };
+  }
+
+  /** Số lượt huỷ miễn phí đã dùng tuần này (giờ VN, từ thứ Hai). */
+  private async freeCancelsUsed(tx: Tx | DbService["sql"], userId: number, exceptRunId?: number): Promise<number> {
+    const [row] = await tx<{ n: number }[]>`
+      select count(*)::int as n from runs
+      where user_id = ${userId} and cancel_free and finished_at >= ${vnWeekStart().at} and id <> ${exceptRunId ?? 0}`;
+    return row?.n ?? 0;
   }
 
   /** Bonus credit đã nhận, cộng theo nguồn (`meta.bonusSource`; dòng nạp tiền không ghi nguồn = "topup"). */
@@ -304,14 +317,31 @@ export class BillingService {
     await this.sql.begin(async (raw) => {
       const tx = raw as unknown as Tx;
       const [run] = await tx<
-        { user_id: string | null; status: string; key_mode: KeyMode | null; charged_amount: string | null; result: { videos?: string[] } | null }[]
-      >`select user_id, status, key_mode, charged_amount, result from runs where id = ${runId} for update`;
+        {
+          user_id: string | null;
+          status: string;
+          key_mode: KeyMode | null;
+          charged_amount: string | null;
+          result: { videos?: string[] } | null;
+          cancel_gemini_steps: number | null;
+          probe: boolean;
+        }[]
+      >`select user_id, status, key_mode, charged_amount, result, cancel_gemini_steps, probe from runs where id = ${runId} for update`;
       if (!run?.user_id || run.charged_amount !== null) return;
       if (run.status === "queued" || run.status === "running") return;
+      // run đo chi phí (tài khoản Dev): không thu tiền, không ghi sổ ví
+      if (run.probe) {
+        await tx`update runs set charged_amount = 0, charged_videos = 0, hold_amount = 0, free_videos_hold = 0 where id = ${runId}`;
+        return;
+      }
       const userId = Number(run.user_id);
       const keyMode = run.key_mode ?? "own";
       let w = await this.lockWallet(tx, userId);
 
+      if (run.status === "cancelled" && keyMode === "acme" && (run.cancel_gemini_steps ?? 0) > 0) {
+        await this.settleCancel(tx, w, runId, keyMode, run.cancel_gemini_steps!);
+        return;
+      }
       if (run.status !== "success") {
         await this.apply(tx, w, {}, "run_failed", { runId, meta: { keys: keyMode, status: run.status } });
         await tx`update runs set charged_amount = 0, charged_videos = 0, hold_amount = 0, free_videos_hold = 0 where id = ${runId}`;
@@ -344,6 +374,31 @@ export class BillingService {
       const freeLeftAfter = Number(w.free_balance) - fromFree;
       if (BillingService.freeVideosLeft(createdAt, w.free_videos_used) === 0 && freeLeftAfter < priceFor(keyMode)) await this.markFreeExhausted(tx, userId);
     });
+  }
+
+  /**
+   * Người dùng huỷ run sau khi `geminiSteps` bước Gemini đã xong: dùng lượt huỷ miễn phí của tuần nếu còn (không trừ),
+   * hết lượt thì trừ phí huỷ, credit miễn phí trước rồi credit đã nạp (không đủ thì trừ hết phần còn, ghi shortfall).
+   * Gọi trong transaction đã khoá ví và dòng run.
+   */
+  private async settleCancel(tx: Tx, w: WalletRow, runId: number, keyMode: KeyMode, geminiSteps: number): Promise<void> {
+    const userId = Number(w.user_id);
+    const fee = cancelFee(geminiSteps);
+    const free = (await this.freeCancelsUsed(tx, userId, runId)) < FREE_CANCELS_PER_WEEK;
+    const amount = free ? 0 : fee;
+    const fromFree = Math.min(Number(w.free_balance), amount);
+    const fromPaid = Math.min(Number(w.paid_balance), amount - fromFree);
+    const shortfall = amount - fromFree - fromPaid;
+    if (shortfall > 0) this.logger.warn(`Run ${runId}: thiếu ${shortfall}đ khi trừ phí huỷ`);
+    await this.apply(tx, w, { paid: -fromPaid, free: -fromFree }, "run_cancel", {
+      runId,
+      meta: { keys: keyMode, geminiSteps, fee, freeCancel: free, ...(shortfall > 0 ? { shortfall } : {}) },
+    });
+    await tx`
+      update runs set charged_amount = ${fromFree + fromPaid}, charged_videos = 0, charged_free_videos = 0,
+        charged_from_free = ${fromFree}, charged_from_paid = ${fromPaid}, cancel_free = ${free},
+        hold_amount = 0, free_videos_hold = 0
+      where id = ${runId}`;
   }
 
   /** Admin: hoàn phí một run đã tính (trả lại đúng ngăn đã trừ). */
@@ -380,7 +435,7 @@ export class BillingService {
   ): Promise<TxListDto> {
     const conds = [this.sql`user_id = ${userId}`];
     if (q.group) {
-      const kinds: TxKind[] = q.group === "run" ? ["run", "run_failed"] : [q.group];
+      const kinds: TxKind[] = q.group === "run" ? ["run", "run_failed", "run_cancel"] : [q.group];
       conds.push(this.sql`kind in ${this.sql(kinds)}`);
     }
     if (q.from) conds.push(this.sql`created_at >= ${q.from}`);

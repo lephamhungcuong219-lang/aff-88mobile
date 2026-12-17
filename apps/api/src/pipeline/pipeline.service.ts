@@ -13,6 +13,7 @@ import {
   STEPS,
   isAiOutputError,
   stepResource,
+  isCacheableStep,
   isGeminiStep,
   secretLabel,
   type ParamValues,
@@ -25,6 +26,7 @@ import {
   type StepKey,
   type StepProgress,
   type ErrorParams,
+  type KeyMode,
   type QueueRunDto,
   type QueueTaskDto,
   type RunQueueDto,
@@ -36,14 +38,16 @@ import { BillingService } from "../billing/billing.service.js";
 import { StorageService } from "../billing/storage.service.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { SettingsService } from "../billing/settings.service.js";
+import { GeminiUsageService } from "../billing/gemini-usage.service.js";
 import { DbService } from "../db/db.service.js";
 import { AlertsService } from "../system/alerts.service.js";
 import { AcmeKeysService, type KeyLease } from "../profiles/acme-keys.service.js";
 import { ProfilesService, type ProfileSecrets } from "../profiles/profiles.service.js";
 import { RunsRepository, type StepPatch } from "../runs/runs.repository.js";
 import { FairSlots, type SlotTask } from "./fair-slots.js";
-import { runProcess } from "./process-runner.js";
+import { runProcess, type GeminiUsageLine } from "./process-runner.js";
 import { VideoLibraryService } from "../videos/library.service.js";
+import { StepCacheService } from "../videos/step-cache.service.js";
 import { jobPaths, paramEnv, scriptCommand } from "./step-commands.js";
 import { reportDurations } from "../runs/final-report.js";
 
@@ -68,6 +72,8 @@ interface StepOutcome {
   cancelled?: boolean;
   patch: StepPatch;
   context?: RunContext;
+  /** Lấy kết quả có sẵn trong kho, không chạy bước. */
+  fromCache?: boolean;
 }
 
 /**
@@ -118,6 +124,8 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     private readonly settings: SettingsService,
     private readonly alerts: AlertsService,
     private readonly library: VideoLibraryService,
+    private readonly stepCache: StepCacheService,
+    private readonly geminiUsage: GeminiUsageService,
   ) {
     this.concurrencyNow = config.concurrency;
     this.pools = {
@@ -488,6 +496,9 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     const tried = new Map<ProfileSecretKey, number[]>();
     let failed: { step: StepKey; code: string | null; params: ErrorParams | null; message: string | null } | null = null;
     let cancelled = false;
+    // các cảnh (sources/) của run này chính là bản cắt cảnh trong kho bước (lấy từ kho, hoặc run này vừa lưu vào):
+    // chỉ khi đó mới dùng / lưu kết quả nén cảnh và dò caption, vì chúng làm trên đúng các cảnh đó
+    let splitShared = false;
 
     // chạy tiếp từ sau bước Gemini: kế hoạch đã có từ run trước (bước "reused"), hạ khoản giữ chỗ ngay từ đầu
     const planned = [...steps].reverse().find((s) => PLAN_FILES[s.step_key] && (s.status === "reused" || s.status === "success"));
@@ -522,7 +533,10 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
       let attempts = 1;
       let resume = continuing;
       // Video đã có trong kho: lấy thông tin / chép file từ kho, không gọi Apify, không tải lại (không cần suất, không cần key)
-      const local = await this.fromLibrary(runId, key, { jobId, context, logFile, sourceUrl: row.source_url });
+      // Bước có kết quả cố định (cắt cảnh, nén cảnh, dò caption) mà kho đã có cho video này: chép từ kho, không chờ CPU
+      const local =
+        (await this.fromLibrary(runId, key, { jobId, context, logFile, sourceUrl: row.source_url })) ??
+        (await this.fromStepCache(runId, key, { jobId, context, params, logFile, splitShared }));
       if (local) {
         await begin();
         outcome = local;
@@ -533,7 +547,14 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
             const mode = salvaging ? "salvage" : resume ? "continue" : "fresh";
             outcome = await this.inSlot(task, signal, begin, async () => {
               const effective = profile?.pool ? await this.withAcmeKeys(profile, key, leases, tried, logFile) : profile;
-              return this.runStep(runId, key, { jobId, context, params, profile: effective, logFile, signal, mode });
+              // ghi số token thật của từng lần gọi Gemini, kèm key Acme đang mượn và lần chạy thứ mấy trong chuỗi (bảng gemini_usage)
+              const usage = {
+                keyMode: profile?.pool ? "acme" : "own",
+                probe: !!row.probe,
+                acmeKeyId: leases.get("geminiApiKey")?.id ?? null,
+                attempt: (prior[key] ?? 0) + attempts,
+              } as const;
+              return this.runStep(runId, key, { jobId, context, params, profile: effective, logFile, signal, mode, usage });
             });
             if (outcome.ok || outcome.cancelled || !profile?.pool || signal.aborted) break;
             const needed = STEP_SECRETS[key];
@@ -564,6 +585,7 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
       await this.runs.updateStep(runId, key, {
         ...outcome.patch,
         attempts: salvaging ? 0 : gemini ? attempts : null,
+        fromCache: !!outcome.fromCache,
         status: outcome.ok ? "success" : outcome.cancelled ? "cancelled" : "failed",
         finishedAt,
         durationMs: stepStart ? finishedAt.getTime() - (stepStart as Date).getTime() : null,
@@ -578,6 +600,22 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
         });
       }
       if (outcome.ok && PLAN_FILES[key]) await this.notePlan(runId, jobId, context, key);
+      if (outcome.ok && isCacheableStep(key) && context.awemeId) {
+        if (outcome.fromCache) {
+          if (key === "split_video") splitShared = true;
+        } else if (key === "split_video" || splitShared) {
+          // vừa chạy xong: lưu vào kho bước cho các lần sau (lỗi thì chỉ ghi log, run vẫn chạy tiếp)
+          const temp = jobPaths(this.config.jobsRoot, jobId, context.awemeId).temp;
+          const awemeId = context.awemeId;
+          const stored = await this.stepCache.variant(key, params)
+            .then((variant) => this.stepCache.store(runId, awemeId, key, variant, temp, outcome.patch.stdout ?? null))
+            .catch((err: Error) => {
+              this.logger.warn(`Run ${runId}: không lưu được kết quả ${key} của ${awemeId} vào kho: ${err.message}`);
+              return "failed" as const;
+            });
+          if (key === "split_video") splitShared = stored === "stored";
+        }
+      }
       if (key === "download_media" && outcome.ok && context.awemeId) {
         // vừa tải xong video chưa có trong kho: lưu vào kho cho các lần sau (lỗi thì chỉ ghi log, run vẫn chạy tiếp)
         if (!local) {
@@ -656,7 +694,7 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
         if (!context) return null;
         const line = `[library] Video ${context.awemeId} đã có trong kho: dùng lại, không gọi Apify`;
         await say(line);
-        return { ok: true, context, patch: { stdout: `awemeId:${context.awemeId}`, lastLog: line } };
+        return { ok: true, fromCache: true, context, patch: { stdout: `awemeId:${context.awemeId}`, lastLog: line } };
       }
       const awemeId = ctx.context.awemeId;
       if (!awemeId) return null;
@@ -671,10 +709,38 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
       const file = await this.library.copyToInput(awemeId, input);
       const line = `[library] Video ${awemeId} đã có trong kho: chép vào thư mục input, không tải lại`;
       await say(line);
-      return { ok: true, patch: { exitCode: 0, stdout: `mp4:${file}`, lastLog: line } };
+      return { ok: true, fromCache: true, patch: { exitCode: 0, stdout: `mp4:${file}`, lastLog: line } };
     } catch (err) {
       // kho lỗi (đọc / chép file): bỏ qua kho, chạy bước như bình thường
       this.logger.warn(`Run ${runId}: không dùng được kho video ở bước ${key}: ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  /**
+   * Bước có kết quả cố định (CACHEABLE_STEPS) đã có trong kho bước cho video này và đúng biến thể tham số / script:
+   * chép kết quả vào thư mục temp của run, không chạy script, không chờ suất CPU. null: chạy bước như bình thường.
+   * Nén cảnh / dò caption chỉ lấy từ kho khi các cảnh của run cũng là bản trong kho (`splitShared`).
+   */
+  private async fromStepCache(
+    runId: number,
+    key: StepKey,
+    ctx: { jobId: string; context: RunContext; params: ParamValues; logFile: string; splitShared: boolean },
+  ): Promise<StepOutcome | null> {
+    const awemeId = ctx.context.awemeId;
+    if (!isCacheableStep(key) || !awemeId) return null;
+    if (key !== "split_video" && !ctx.splitShared) return null;
+    try {
+      const variant = await this.stepCache.variant(key, ctx.params);
+      const stdout = await this.stepCache.restore(awemeId, key, variant, jobPaths(this.config.jobsRoot, ctx.jobId, awemeId).temp);
+      if (stdout === null) return null;
+      const line = `[library] Video ${awemeId} đã có kết quả bước này (cùng tham số) từ một lần chạy trước: dùng lại, không chạy lại`;
+      await appendFile(ctx.logFile, `${line}\n${stdout ? `[out] ${stdout.replace(/\n/g, "\n[out] ")}\n` : ""}`);
+      this.events$.next({ runId, event: { type: "log", step: key, line, stream: "stderr" } });
+      return { ok: true, fromCache: true, patch: { exitCode: 0, stdout: stdout || null, lastLog: line } };
+    } catch (err) {
+      // kho lỗi (đọc / chép file): chạy bước như bình thường
+      this.logger.warn(`Run ${runId}: không dùng được kho bước ở ${key}: ${(err as Error).message}`);
       return null;
     }
   }
@@ -730,6 +796,8 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
       signal: AbortSignal;
       /** Bước Gemini: làm mới, mang theo kết quả lần trước (--continue), hay chỉ giữ video đạt (--salvage). */
       mode: "fresh" | "continue" | "salvage";
+      /** Ghi lượt dùng Gemini: run dùng key của ai, key Acme nào. */
+      usage?: { keyMode: KeyMode; probe: boolean; acmeKeyId: number | null; attempt: number };
     },
   ): Promise<StepOutcome> {
     const paths = jobPaths(this.config.jobsRoot, ctx.jobId, ctx.context.awemeId);
@@ -741,6 +809,21 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
     const onProgress = (progress: StepProgress) => {
       live.set({ progress });
       void this.emitStepLive(runId, key, progress);
+    };
+
+    const usageWrites: Promise<void>[] = [];
+    const onUsage = (u: GeminiUsageLine) => {
+      usageWrites.push(
+        this.geminiUsage.record({
+          runId,
+          step: key,
+          keyMode: ctx.usage?.keyMode ?? "own",
+          probe: ctx.usage?.probe ?? false,
+          acmeKeyId: ctx.usage?.acmeKeyId ?? null,
+          attempt: ctx.usage?.attempt ?? 1,
+          ...u,
+        }),
+      );
     };
 
     const needed = STEP_SECRETS[key];
@@ -802,7 +885,9 @@ export class PipelineService implements OnApplicationBootstrap, BeforeApplicatio
         signal: ctx.signal,
         onLine,
         onProgress,
+        onUsage,
       });
+      await Promise.all(usageWrites);
       const ok = result.exitCode === 0 && !result.cancelled;
       return {
         ok,

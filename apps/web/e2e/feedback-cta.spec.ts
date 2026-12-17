@@ -112,6 +112,14 @@ test.describe("Run thành công, không cảnh báo: chấm sao nhanh", () => {
     await expect(page.locator(".rate--done")).toContainText("Cảm ơn bạn đã chấm 5 sao");
   });
 
+  test("đã xem video nhưng chưa chấm: mở lại trang vẫn hỏi, không bắt xem lại", async ({ page }) => {
+    await page.goto("/runs/104/videos");
+    await page.locator(".player video").dispatchEvent("play");
+    await expect(page.locator(".rate")).toContainText("Video lần này thế nào?");
+    await page.reload();
+    await expect(page.locator(".rate")).toContainText("Video lần này thế nào?");
+  });
+
   test("1–3 sao: hỏi thêm điều gì chưa ổn rồi mới gửi", async ({ page, api }) => {
     await page.goto("/runs/104/videos");
     await page.locator(".player video").dispatchEvent("play");

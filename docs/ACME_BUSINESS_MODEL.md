@@ -59,7 +59,9 @@ Chỉ tính phí khi một lần chạy hoàn tất mọi bước và có video 
 
 | Tình huống | Tính phí? |
 | --- | --- |
-| Lần chạy lỗi, bị huỷ hoặc bị gián đoạn do server | Không |
+| Lần chạy lỗi hoặc bị gián đoạn do server | Không |
+| Người dùng huỷ trước khi bước AI (Gemini) nào của lần chạy đó xong, chạy bằng key của chính họ, hoặc admin huỷ | Không |
+| Người dùng huỷ run dùng key của Acme sau khi có bước AI xong | Phí huỷ 1.500đ × số bước AI đã xong lúc bấm (tối đa 3 bước = 4.500đ); mỗi tuần 2 lần huỷ như vậy được miễn phí (chốt 17/12). Nút "Huỷ lần chạy" hiện trước số tiền sẽ mất |
 | Chạy tiếp một lần chạy đang lỗi, lần này hoàn tất | Có, một lần cho cả chuỗi đó |
 | Lần chạy đã hoàn tất, người dùng chạy lại từ đầu | Có, tính là lần chạy mới |
 | Lần chạy đã hoàn tất, người dùng chạy lại từ một bước bất kỳ | Có, tính là lần chạy mới |

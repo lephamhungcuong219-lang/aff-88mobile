@@ -268,20 +268,22 @@ interface PromptMemory {
   rest: number;
   /** run đã tính vào lượt nghỉ */
   counted: number[];
+  /** run người dùng đã xem một video hoặc tải về (mở lại trang vẫn hỏi chấm sao, không bắt xem lại) */
+  engaged: number[];
 }
 
 function readMemory(): PromptMemory {
   try {
     const raw = JSON.parse(localStorage.getItem(PROMPT_KEY) ?? "{}") as Partial<PromptMemory>;
-    return { skipped: raw.skipped ?? [], streak: raw.streak ?? 0, rest: raw.rest ?? 0, counted: raw.counted ?? [] };
+    return { skipped: raw.skipped ?? [], streak: raw.streak ?? 0, rest: raw.rest ?? 0, counted: raw.counted ?? [], engaged: raw.engaged ?? [] };
   } catch {
-    return { skipped: [], streak: 0, rest: 0, counted: [] };
+    return { skipped: [], streak: 0, rest: 0, counted: [], engaged: [] };
   }
 }
 
 function writeMemory(m: PromptMemory) {
   try {
-    localStorage.setItem(PROMPT_KEY, JSON.stringify({ ...m, skipped: m.skipped.slice(-50), counted: m.counted.slice(-50) }));
+    localStorage.setItem(PROMPT_KEY, JSON.stringify({ ...m, skipped: m.skipped.slice(-50), counted: m.counted.slice(-50), engaged: m.engaged.slice(-50) }));
   } catch {
     // trình duyệt chặn localStorage: chỉ là hỏi lại lần sau
   }
@@ -315,8 +317,16 @@ function rememberRated() {
  * Thẻ chấm sao nhanh cho run thành công không cảnh báo: một chạm 4–5 sao là gửi luôn; 1–3 sao mở thêm "điều gì
  * chưa ổn" (chọn vấn đề, lời nhắn). Chỉ hiện khi `engaged` (đã xem một video hoặc tải về) và chưa từng chấm run này.
  */
-export function QuickRating({ runId, engaged }: { runId: number; engaged: boolean }) {
+export function QuickRating({ runId, engaged: engagedNow }: { runId: number; engaged: boolean }) {
   const t = useT();
+  // đã xem / tải ở lần mở trang trước: vẫn hỏi, không bắt xem lại
+  const [engagedBefore] = useState(() => readMemory().engaged.includes(runId));
+  const engaged = engagedNow || engagedBefore;
+  useEffect(() => {
+    if (!engagedNow) return;
+    const m = readMemory();
+    if (!m.engaged.includes(runId)) writeMemory({ ...m, engaged: [...m.engaged, runId] });
+  }, [engagedNow, runId]);
   const [state, setState] = useState<"loading" | "ask" | "low" | "done" | "hidden">("loading");
   const [stars, setStars] = useState(0);
   const [hover, setHover] = useState(0);

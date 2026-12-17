@@ -11,14 +11,15 @@ import { ApiError, request } from "@/client/api";
 import { refreshAccount } from "@/lib/account";
 import { fileSize } from "@/lib/format";
 import { KEEP_DAYS_PARTS, money, STORAGE_PLANS } from "@/lib/pricing";
-import type { FeedbackTrigger } from "@media/shared";
+import type { AcmeCostBreakdown, FeedbackTrigger } from "@media/shared";
 import { FeedbackTab, PlaybookTab, StatsStrip, type FeedbackStats } from "./AdminFeedback";
 import { MetricsTab } from "./AdminMetrics";
 import { VideosTab } from "./AdminVideos";
 import { SystemTab } from "./AdminSystem";
+import { GeminiUsageTab } from "./AdminGeminiUsage";
 
-type Tab = "overview" | "metrics" | "ux" | "feedback" | "users" | "runs" | "videos" | "orders" | "keys" | "system" | "audit";
-const TABS: Tab[] = ["overview", "metrics", "ux", "feedback", "users", "runs", "videos", "orders", "keys", "system", "audit"];
+type Tab = "overview" | "metrics" | "ux" | "feedback" | "users" | "runs" | "videos" | "orders" | "keys" | "ai" | "system" | "audit";
+const TABS: Tab[] = ["overview", "metrics", "ux", "feedback", "users", "runs", "videos", "orders", "keys", "ai", "system", "audit"];
 /** "#ux", "#feedback"…: mở thẳng tab đó (gửi link cho nhân viên). */
 const tabFromHash = (): Tab => {
   const h = typeof window === "undefined" ? "" : window.location.hash.slice(1);
@@ -27,7 +28,7 @@ const tabFromHash = (): Tab => {
 
 interface Overview {
   counts: Record<string, number>;
-  acme: { costThisMonth: number; busy: boolean; acmeMonthlyCap: number; acmeKeysPaused: boolean };
+  acme: { costThisMonth: AcmeCostBreakdown; busy: boolean; acmeMonthlyCap: number; acmeKeysPaused: boolean };
 }
 
 interface AdminUserRow extends UserDto {
@@ -172,6 +173,7 @@ export function AdminPage() {
               ["videos", "Kho video"],
               ["orders", "Nạp tiền"],
               ["keys", "Key của Acme"],
+              ["ai", "Chi phí & thu chi AI"],
               ["system", "Hệ thống"],
               ["audit", "Nhật ký"],
             ] as [Tab, string][]
@@ -195,6 +197,7 @@ export function AdminPage() {
       {tab === "videos" && <VideosTab run={run} />}
       {tab === "orders" && <OrdersTab run={run} openUser={openUser} />}
       {tab === "keys" && <AcmeKeysTab run={run} />}
+      {tab === "ai" && <GeminiUsageTab run={run} />}
       {tab === "system" && <SystemTab run={run} openUser={openUser} />}
       {tab === "audit" && <AuditTab />}
     </div>
@@ -294,9 +297,25 @@ function OverviewTab({ run, openTab }: { run: Runner; openTab: (t: Tab) => void 
       <section className="adm__card">
         <h3>Key của Acme</h3>
         <p>
-          Chi phí AI ước tính tháng này: <b>{money(data.acme.costThisMonth)}</b> / trần {money(data.acme.acmeMonthlyCap)} ·{" "}
+          Chi phí AI tháng này: <b>{money(data.acme.costThisMonth.total)}</b> / trần {money(data.acme.acmeMonthlyCap)} ·{" "}
           {data.acme.busy ? <b className="adm__err">đang tạm dừng</b> : "đang chạy"}
         </p>
+        <p className="adm__muted">
+          Gemini đo thật {money(data.acme.costThisMonth.gemini)} · Apify ước tính {money(data.acme.costThisMonth.apify)}
+          {data.acme.costThisMonth.legacy > 0 && <> · run trước khi đo (ước tính 1.100đ/video) {money(data.acme.costThisMonth.legacy)}</>} ·{" "}
+          <a
+            href="#ai"
+            onClick={(e) => {
+              e.preventDefault();
+              openTab("ai");
+            }}
+          >
+            xem chi tiết
+          </a>
+        </p>
+        {data.acme.costThisMonth.unpriced.length > 0 && (
+          <p className="adm__warn">Model chưa có giá, chưa tính vào trần: {data.acme.costThisMonth.unpriced.join(", ")}.</p>
+        )}
         <div className="adm__row">
           <label>
             Trần mỗi tháng (đ) <input value={cap} onChange={(e) => setCap(e.target.value.replace(/\D/g, ""))} />
@@ -501,6 +520,24 @@ function UserDetailView({ run, id, onBack }: { run: Runner; id: number; onBack: 
           Tài khoản nội bộ / thử (không tính vào Chỉ số MVP)
         </label>
         <p className="adm__muted">Hết miễn phí lần đầu: {u.freeExhaustedAt ? when(u.freeExhaustedAt) : "chưa"}</p>
+      </section>
+
+      <section className="adm__card" data-testid="adm-role">
+        <h3>Quyền Dev</h3>
+        <label className="adm__row">
+          <input
+            type="checkbox"
+            checked={u.role === "dev"}
+            onChange={(e) =>
+              act(`/users/${id}`, json("PATCH", { role: e.target.checked ? "dev" : "user" }), e.target.checked ? "Đã cấp quyền Dev" : "Đã bỏ quyền Dev")
+            }
+          />
+          Tài khoản Dev
+        </label>
+        <p className="adm__muted">
+          Dev tạo được run đo chi phí (dùng key Acme, không trừ tiền, số liệu riêng ở tab Chi phí AI) và xem được chi phí AI của từng run. Người
+          dùng thường chỉ thấy số tiền bị trừ.
+        </p>
       </section>
 
       <section className="adm__card" data-testid="adm-max-runs">

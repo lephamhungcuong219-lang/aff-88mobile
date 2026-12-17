@@ -116,8 +116,8 @@ export const api = {
     return request<RunListDto>(`/api/runs?${sp}`);
   },
   run: (id: number) => request<RunDetailDto>(`/api/runs/${id}`),
-  create: (sourceUrl: string, params: ParamValues, keyMode?: KeyMode) =>
-    request<RunDetailDto>("/api/runs", { method: "POST", body: JSON.stringify({ sourceUrl, params, keyMode }) }),
+  create: (sourceUrl: string, params: ParamValues, keyMode?: KeyMode, probe?: boolean) =>
+    request<RunDetailDto>("/api/runs", { method: "POST", body: JSON.stringify({ sourceUrl, params, keyMode, ...(probe ? { probe: true } : {}) }) }),
   cancel: (id: number) => request<RunDetailDto>(`/api/runs/${id}/cancel`, { method: "POST" }),
   /** Vị trí trong hàng đợi (1 = chạy tiếp theo) khi run đang chờ; null khi không còn chờ. */
   queue: (id: number) => request<{ queue: RunQueueDto | null }>(`/api/runs/${id}/queue`),

@@ -74,10 +74,8 @@ const en = {
   },
   footer: { docs: "Docs", about: "About", contact: "Contact", copyright: "© 2025 Acme, Inc." },
   home: {
-    retryPrefill: (id: number) => `Link and lighter settings from run #${id} are filled in. Review them, then run.`,
+    retryPrefill: (id: number) => `The link from run #${id} is filled in, with other settings that succeed more often. Review them, then run.`,
     retryChanged: "Changed:",
-    retrySuggested: (id: number) =>
-      `Link from run #${id} is filled in, with settings other users ran successfully on this same video. Review them, then run.`,
     eyebrow: "PASTE. PROCESS. DONE.",
     title: "Start with a Douyin link",
     subtitle: "Paste the URL of a Douyin video below to continue.",
@@ -104,7 +102,7 @@ const en = {
     seconds: "seconds",
     durationHelp: "Minimum ≤ Target ≤ Maximum. Set Target to 0 to match the original video duration.",
     useAll: "Use all scenes",
-    useAllHelp: "When enabled, every scene must appear at least once.",
+    useAllHelp: "When on, the AI tries to show every scene at least once.",
     estimate: "Estimated video count",
     estimateValue: (n: number) => `Approximately ${n} video${n === 1 ? "" : "s"}`,
     estimateRange: (low: number, high: number) => `Approximately ${low}–${high} videos`,
@@ -112,16 +110,11 @@ const en = {
     originalDuration: "Original video duration (seconds)",
     useN: (n: number) => `Use ${n}`,
     community: {
-      title: "Suggested for this video",
-      body: (videos: number | null, stars: number | null, ratings: number, users: number) =>
-        `${users} ${users === 1 ? "user" : "users"} ran this same video successfully` +
-        (videos ? ` and got ${videos} video${videos === 1 ? "" : "s"}` : "") +
-        (stars !== null ? `, rated ${stars}★ (${ratings} ${ratings === 1 ? "rating" : "ratings"})` : "") +
-        ".",
-      apply: "Use these settings",
-      applied: "Settings applied",
-      known: (runs: number) => `This video has been run ${runs} ${runs === 1 ? "time" : "times"} on Acme; no ratings yet to suggest settings.`,
       stored: "Already saved on Acme: no need to download it again.",
+    },
+    probe: {
+      label: "Cost probe run (Dev)",
+      help: "Uses Acme's keys and charges nothing. Gemini tokens and cost of every call, re-runs included, go to the admin page's AI cost tab.",
     },
     voice: { title: "Voiceover", description: "Choose voices, accent, and speech timing." },
     voiceSelection: "Voice selection",
@@ -175,6 +168,9 @@ const en = {
     originalVolumeHelp: "0 = Mute the original audio.",
     tint: "Subtitle glass overlay color",
     tints: { dark: "Dark (best readability with white text)", light: "Light" },
+    thinkingLevel: "Gemini thinking level (Dev)",
+    thinkingLevelHelp: "Dev accounts only. Applies to the Cook the scenes step: a higher level thinks harder but uses more thinking tokens.",
+    thinkingLevels: { low: "Low", medium: "Medium (default)", high: "High" },
     noSubtitles: "Disable subtitles",
     gemini: "Gemini",
     autoRetry: "Re-run automatically when the AI gets it wrong",
@@ -246,7 +242,7 @@ const en = {
       `Acme’s keys: ${acme} per video, nothing to set up. Your keys: ${own} per video, plus the AI cost you pay Apify and Google Gemini yourself; save both keys in your Profile first. In your first week, the first ${free} videos on Acme’s keys are free.`,
     costTitle: "How you’re charged",
     costBody: (weekly: string) =>
-      `This is an estimate. When a run starts, Acme holds credit for the maximum number of videos; when it finishes, only the finished videos are charged and the rest goes back to your wallet. Failed or cancelled runs are free. You get ${weekly} of free credit every week; if you run short, top up or switch to your own keys.`,
+      `This is an estimate. When a run starts, Acme holds credit for the maximum number of videos; when it finishes, only the finished videos are charged and the rest goes back to your wallet. Failed runs are free; cancelling an Acme-keys run after an AI step has finished costs 1,500đ per finished AI step (2 free cancels a week). You get ${weekly} of free credit every week; if you run short, top up or switch to your own keys.`,
     runTitle: "Ready to run",
     runBody:
       "Once the link is in, press Execute (or Ctrl/⌘ + Enter). Before your first run Acme asks you to accept the terms. Then follow each step, and watch and download your videos on the Videos tab. To see this tour again, press \"Replay the tour\" on the home page.",
@@ -256,7 +252,7 @@ const en = {
     body: "Acme is a tool that helps you edit videos. You are fully responsible for the rights and copyright of the content you add, edit and publish, including the Douyin videos you paste here. Acme is not legally responsible for any copyright issue arising from that content.",
     chargedTitle: "How you’re charged",
     chargedBody: (own: string, acme: string) =>
-      `You pay only when a run finishes and produces videos: ${own} per video with your keys, ${acme} with Acme’s keys. Failed or cancelled runs are free.`,
+      `You pay only when a run finishes and produces videos: ${own} per video with your keys, ${acme} with Acme’s keys. Failed runs are free; cancelling an Acme-keys run after an AI step has finished costs 1,500đ per finished AI step (2 free cancels a week).`,
     disclaimerLink: "Read the full disclaimer, including overlap warnings",
     agree: "I understand and agree. Don’t show this again.",
     run: "Agree and run",
@@ -327,6 +323,19 @@ const en = {
     started: (when: string) => `Started ${when}`,
     cancel: "Cancel run",
     cancelling: "Cancelling…",
+    cancelLose: (v: string) => v,
+    cancelFree: (left: number, total: number) => `uses 1 free cancel · ${left}/${total} left`,
+    cancelNoCost: (left: number, total: number) => `no cost yet · ${left}/${total} free cancels left`,
+    cancelPolicy: (fee: string, free: number) =>
+      `Cancelling after an AI step has finished costs ${fee} per finished AI step. You get ${free} free cancels a week.`,
+    cancelConfirmTitle: "Cancel this run?",
+    cancelConfirmFree: (steps: number, left: number, total: number, fee: string) =>
+      `${steps} AI step${steps === 1 ? " has" : "s have"} finished. Cancelling now uses 1 of this week’s free cancels (${left}/${total} left, ${left - 1} after this). Once they’re used up, each such cancel costs ${fee} per finished AI step.`,
+    cancelConfirmFee: (steps: number, fee: string, total: number) =>
+      `${steps} AI step${steps === 1 ? " has" : "s have"} finished and you’ve used all ${total} free cancels this week. Cancelling now costs ${fee}. Free cancels reset on Monday.`,
+    keepRunning: "Keep running",
+    cancelUseFree: "Cancel, use 1 free cancel",
+    cancelPay: (fee: string) => `Cancel and pay ${fee}`,
     resumeFrom: (n: number) => `Resume from step ${n}`,
     editResume: "Edit settings & resume",
     rerunStart: "Re-run from start",
@@ -344,6 +353,11 @@ const en = {
     acmeKeys: "Acme’s keys",
     keysNote: "Apify + Gemini",
     estCharge: "Estimated charge",
+    probeNote: "Cost probe run (Dev): nothing charged",
+    aiCost: "AI cost of this run (Dev / admin only)",
+    aiCostCalls: (n: number) => `${n} Gemini ${n === 1 ? "call" : "calls"}`,
+    aiCostAttempt: (n: number) => `attempt ${n}`,
+    aiCostUnpriced: (models: string) => `no price yet: ${models}`,
     upTo: (v: string) => `Up to ${v}`,
     chargedAtEnd: "Charged only when the run finishes",
     planned: (n: number, free: number, price: string) =>
@@ -360,6 +374,11 @@ const en = {
     readyBody: (days: number) => `Watch them and check the AI-written titles and voiceover before you post. Videos are kept for ${days} days on your plan.`,
     cancelledTitle: "Run cancelled",
     cancelledBody: "You cancelled this run. Nothing was charged. Resume it or start again.",
+    cancelledFreeUsed: (left: number) =>
+      `You cancelled this run with one of this week’s free cancels. Nothing was charged. ${left} free cancel${left === 1 ? "" : "s"} left this week. Resume it or start again.`,
+    cancelledCharged: (v: string, n: number) => `You cancelled after ${n} AI step${n === 1 ? "" : "s"} had finished, so a ${v} cancel fee was charged. Resume it or start again.`,
+    cancelFreeNote: "Cancelled with a weekly free cancel",
+    cancelFeeNote: (n: number) => `Cancel fee: ${n} AI step${n === 1 ? "" : "s"} finished`,
     workflow: "Workflow",
     legend: { done: "Done", running: "Running", waiting: "Waiting", failed: "Failed" },
     ranFor: "Ran for",
@@ -378,25 +397,18 @@ const en = {
     connecting: "Connecting…",
     triesLeft: (n: number) => ` · ${n} left`,
     retryHint: (step: string, left: number, limit: number) =>
-      `Each run of “${step}” calls Gemini once, at most ${limit} times per link (counting the first run and automatic re-runs): ${left} left. Resume to have Gemini fix its last answer. If it keeps failing, lighter settings (fewer videos, looser rules) work more often and cost less.`,
+      `Each run of “${step}” calls Gemini once, at most ${limit} times per link (counting the first run and automatic re-runs): ${left} left. Resume to have Gemini fix its last answer. If it keeps failing, run again with other settings that succeed more often.`,
     runsLeftBadge: (n: number) => (n > 0 ? `${n} ${n === 1 ? "run" : "runs"} left for this link` : "No runs left for this link"),
     autoRetried: (n: number) => `Re-ran automatically ${n} ${n === 1 ? "time" : "times"}`,
+    fromCacheShort: "Ready",
+    attemptBadge: (n: number) => `Running attempt ${n}`,
+    fromCacheNote:
+      "This video already went through this step before (same settings), so Acme reused that result instead of running it again and waiting for a worker. This step always gives the same result for the same video; the AI steps still run fresh for you.",
     blockedTitle: (step: string, limit: number) => `“${step}” failed ${limit} times`,
     blockedBody: (limit: number) =>
-      `To keep Gemini usage under control, an AI step can run at most ${limit} times per link (automatic re-runs included). Start this link again from the home page with different settings — we've prepared lighter ones that are more likely to work.`,
-    blockedChanges: "Suggested changes",
-    blockedCta: "Back to home with lighter settings",
-    blockedCommunity: (stars: number | null, users: number) =>
-      `Other users ran this same video successfully with these settings` +
-      (stars !== null ? ` (${stars}★ on average, ${users} ${users === 1 ? "user" : "users"})` : ` (${users} ${users === 1 ? "user" : "users"})`) +
-      ".",
-    blockedCommunityCta: "Back to home with these settings",
-    suggestTitle: "This video has worked with other settings",
-    suggestBody: (stars: number | null, users: number) =>
-      `${users} ${users === 1 ? "user" : "users"} ran this same video successfully with different settings` +
-      (stars !== null ? `, rated ${stars}★ on average` : "") +
-      ". If your settings do not fit the video's length, try theirs.",
-    suggestCta: "Run again with these settings",
+      `To keep Gemini usage under control, an AI step can run at most ${limit} times per link (automatic re-runs included). Start this link again from the home page with different settings — we've filled in other settings that succeed more often.`,
+    blockedChanges: "Settings that will change",
+    blockedCta: "Run again with other settings that succeed more often",
     blockedLater: "Not now",
     salvageCta: (good: number, total: number) => `Continue with ${good}/${total} good videos`,
     salvageBody: (step: string, good: number, total: number) =>
@@ -729,6 +741,9 @@ const en = {
       runAcme: (when: string, n: number, price: string) => `${when} · Acme’s keys · ${n} × ${price}`,
       runFailed: (id: number) => `Run #${id} · failed`,
       notCharged: (when: string) => `${when} · not charged`,
+      runCancelled: (id: number) => `Run #${id} · cancelled`,
+      cancelFree: (when: string) => `${when} · weekly free cancel`,
+      cancelFee: (when: string, n: number) => `${when} · cancel fee, ${n} AI step${n === 1 ? "" : "s"} finished`,
       weekly: "Weekly free credit",
       weeklyDetail: (when: string, v: string) => `${when} · resets to ${v}`,
       storage: (name: string, size: string) => `${name} pack · +${size}`,
@@ -875,7 +890,7 @@ const en = {
     reportFailedHint: "Should this have worked? A minute from you helps us fix it faster.",
     rate: {
       title: "How did the videos turn out?",
-      body: "One tap helps us make better videos, and helps suggest good settings to others who run this same video.",
+      body: "One tap helps us make better videos.",
       later: "Later",
       thanks: (n: number) => (n ? `Thanks for rating this run ${n} star${n > 1 ? "s" : ""}!` : "Thanks for rating this run!"),
       lowTitle: "What was not right?",

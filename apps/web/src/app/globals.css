@@ -604,6 +604,11 @@ p {
   border-color: #912018;
 }
 
+/* phần phụ trong nút (vd. số tiền mất khi bấm huỷ) */
+.btn__note {
+  font-weight: 600;
+}
+
 .btn:disabled,
 .btn[aria-disabled="true"] {
   background: var(--surface-hover);
@@ -895,6 +900,27 @@ p {
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 24px;
   padding: 20px 24px;
+}
+
+/* chi phí AI của run (chỉ Dev / admin): một hàng riêng dưới các ô số liệu */
+.stat--wide {
+  grid-column: 1 / -1;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+/* hộp Cài đặt xử lý: công tắc run đo chi phí của tài khoản Dev */
+.probe {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 0;
+}
+
+.probe > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .stat {
@@ -2424,6 +2450,29 @@ input:checked + .radio {
 
 .node__status--spin {
   animation: spin 1s linear infinite;
+}
+
+/* vòng xoay của bước AI có số lần chạy ở giữa: chỉ vòng xoay quay, số đứng yên */
+.node__attempt {
+  width: 22px;
+  height: 22px;
+  align-items: center;
+  justify-content: center;
+}
+
+.node__attempt .node__status--spin {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+
+.node__attempt b {
+  position: relative;
+  color: var(--info-text);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
 }
 
 @keyframes spin {

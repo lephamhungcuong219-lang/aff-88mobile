@@ -126,6 +126,7 @@ export function labelFor(key: string, t: Dict): string {
     compose_tint: p.tint,
     compose_no_subtitles: p.noSubtitles,
     AI_AUTO_RETRY: p.autoRetry,
+    REORDER_THINKING_LEVEL: p.thinkingLevel,
   };
   return map[key] ?? key;
 }
@@ -133,6 +134,7 @@ export function labelFor(key: string, t: Dict): string {
 /** Nhãn của giá trị enum (giọng vùng miền, màu tấm kính). */
 export function enumLabel(key: string, value: string, t: Dict): string {
   if (key === "compose_tint") return value === "light" ? t.panel.tints.light : t.panel.tints.dark;
+  if (key === "REORDER_THINKING_LEVEL") return t.panel.thinkingLevels[value as "low" | "medium" | "high"] ?? value;
   if (key === "GEMINI_TTS_ACCENT") {
     const def = findParam(key) as EnumParam;
     const i = def.options.findIndex((o) => o.value === value);
@@ -272,14 +274,11 @@ interface PanelProps {
   /** Thời lượng video gốc (giây) để ước tính số video. */
   original: string;
   setOriginal: (v: string) => void;
-  /** Video của link (đã có trên Acme chưa, cấu hình được người khác chấm cao): gợi ý cạnh "Số video ước tính". */
+  /** Video của link (đã có trên Acme chưa, dài bao nhiêu). */
   insight?: VideoLookupDto | null;
-}
-
-/** Form đã khớp mọi tham số trong gợi ý. */
-function matchesSuggestion(form: Form, params: ParamValues): boolean {
-  const f = formFromValues({ ...valuesFromForm(form), ...params });
-  return Object.keys(params).every((k) => String(f[k]) === String(form[k]));
+  /** Tài khoản Dev: chạy dạng đo chi phí (key Acme, không trừ tiền). undefined: không phải Dev. */
+  probe?: boolean;
+  setProbe?: (on: boolean) => void;
 }
 
 export function ProcessSettingsPanel(props: PanelProps) {
@@ -305,16 +304,16 @@ export function ProcessSettingsPanel(props: PanelProps) {
   // lỗi hiện ngay khi nhập sai (không đợi bấm Chạy): dưới ô bị sai, và tóm tắt ở chân panel
   const errorOf = (key: string) => issues.find((i) => i.key === key)?.message;
   const targetZero = num(form, "TARGET_VIDEO_S") === 0;
-  const suggestion = props.insight?.suggestion ?? null;
-  const usingSuggestion = !!suggestion && matchesSuggestion(form, suggestion.params);
-  // đang dùng đúng cấu hình cộng đồng gợi ý: số video ước tính lấy từ số video các run đó thật sự làm ra
-  const { videos: estimate, low: estimateLow, possible, fromRuns } = estimateVideos(form, Number(original), suggestion);
-  const applySuggested = () => {
-    if (suggestion) setForm(formFromValues({ ...valuesFromForm(form), ...suggestion.params }));
-  };
+  // tạm không đề xuất cấu hình (17/12): ước tính số video chỉ theo thời lượng
+  const { videos: estimate, low: estimateLow, possible, fromRuns } = estimateVideos(form, Number(original), null);
   const advancedChanged = ADVANCED_KEYS.some((k) => String(form[k]) !== String(defaults[k]));
   const cost = costState(props.account, props.keys, form, props.ownKeysReady);
-  const blocked = !url.trim() || props.submitting || !cost.enough || cost.missingKeys || (props.keys === "acme" && !!props.account?.acmeKeysBusy);
+  // run đo chi phí: không trừ tiền, luôn dùng key Acme
+  const blocked =
+    !url.trim() ||
+    props.submitting ||
+    (!props.probe && (!cost.enough || cost.missingKeys)) ||
+    ((props.keys === "acme" || !!props.probe) && !!props.account?.acmeKeysBusy);
 
   // Esc đóng panel; Ctrl/⌘+Enter chạy
   useEffect(() => {
@@ -498,23 +497,10 @@ export function ProcessSettingsPanel(props: PanelProps) {
                 {p.useN(possible)}
               </button>
             </div>
-            {props.insight?.known && (
-              <div className="callout community" data-testid="community-suggestion">
-                <span className="callout__title">{p.community.title}</span>
-                {suggestion ? (
-                  <span>{p.community.body(suggestion.videos, suggestion.avgRating, suggestion.ratings, suggestion.users)}</span>
-                ) : (
-                  <span>{p.community.known(props.insight.runs)}</span>
-                )}
-                {props.insight.stored && <span className="help">{p.community.stored}</span>}
-                {suggestion && (
-                  <span>
-                    <button type="button" className="btn btn--sm" disabled={usingSuggestion} onClick={applySuggested}>
-                      {usingSuggestion ? p.community.applied : p.community.apply}
-                    </button>
-                  </span>
-                )}
-              </div>
+            {props.insight?.stored && (
+              <p className="help" data-testid="video-stored">
+                {p.community.stored}
+              </p>
             )}
           </section>
 
@@ -625,7 +611,23 @@ export function ProcessSettingsPanel(props: PanelProps) {
               </ul>
             </div>
           )}
-          {props.account?.user && <RunCost cost={cost} account={props.account} setKeys={props.setKeys} />}
+          {props.account?.user?.role === "dev" && (
+            // chỉ tài khoản Dev: chọn mức suy nghĩ của Gemini để kiểm thử (API bỏ qua giá trị này với tài khoản thường)
+            <div className="probe" data-testid="thinking-level">
+              {select("REORDER_THINKING_LEVEL", p.thinkingLevel, 320)}
+              <span className="help">{p.thinkingLevelHelp}</span>
+            </div>
+          )}
+          {props.setProbe && (
+            <label className="probe" data-testid="probe-toggle">
+              <input type="checkbox" checked={!!props.probe} onChange={(e) => props.setProbe!(e.target.checked)} />
+              <span>
+                <b>{p.probe.label}</b>
+                <span className="help">{p.probe.help}</span>
+              </span>
+            </label>
+          )}
+          {props.account?.user && !props.probe && <RunCost cost={cost} account={props.account} setKeys={props.setKeys} />}
           {props.submitError && (
             <p className="error-text" role="alert" style={{ paddingTop: 10 }}>
               {props.submitError}

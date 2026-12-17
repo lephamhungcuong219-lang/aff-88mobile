@@ -12,7 +12,9 @@ link Douyin
   │
   ▼
 1. make_dir          tạo thư mục job
-   fetch_info        lấy thông tin video từ Apify (awemeId, link tải); không phải script, apps/api tự gọi
+   fetch_info        lấy thông tin video từ Apify (awemeId, link tải); không phải script, apps/api tự gọi.
+                     Bỏ qua Apify nếu biết awemeId và video đã có trong kho media/library/: awemeId đọc từ link,
+                     từ run trước cùng link, hoặc từ địa chỉ chuyển hướng (302) của link rút gọn v.douyin.com
 2. download_media    tải video + nhạc (bỏ qua nếu video đã có trong kho media/library/)
 3. split_video       cắt video thành các cảnh (clip) + scenelog; HEVC -> H.264 trước khi cắt
 4. compress_clips    bản nhỏ của các clip để gửi Gemini
@@ -26,6 +28,15 @@ link Douyin
   ▼
 video hoàn chỉnh: <job>/output/final/
 ```
+
+**Kho kết quả bước cố định** (`apps/api/src/videos/step-cache.service.ts`): bước 3, 4, 6 chỉ dùng ffmpeg / OpenCV,
+không gọi AI, nên cùng video + cùng tham số cắt cảnh (nhóm "Cắt cảnh") + cùng mã script luôn ra cùng kết quả. Lần chạy
+đầu lưu kết quả vào `<MEDIA_ROOT>/library/steps/<awemeId>/<bước>/<biến thể>/` (bảng `step_cache`); lần chạy sau của bất
+kỳ ai trên cùng video chép kết quả từ kho vào `temp/` của mình, không chạy script và không chờ suất CPU
+(`run_steps.from_cache`, giao diện ghi "Có sẵn"). Biến thể là hash của tham số ảnh hưởng tới bước và nội dung các file
+script của bước: sửa script là tự ra biến thể mới. Bước 4 và 6 chỉ lấy từ kho khi các cảnh (bước 3) của run cũng là bản
+trong kho. Các bước phụ thuộc câu trả lời của Gemini (5, 7-10) không bao giờ vào kho: AI trả lời khác nhau mỗi lần và
+chính điều đó làm video của mỗi người khác nhau. Admin xoá video khỏi kho thì kết quả bước của video đó cũng bị xoá.
 
 Bước 6 không phụ thuộc bước 4-5: có thể chạy ngay sau bước 3 (song song), miễn là xong trước bước 7.
 Mỗi bước có loại tài nguyên riêng (`packages/shared/src/steps.ts`): bước 3, 4, 6, 7, 10 dùng suất CPU; bước Gemini,
@@ -59,6 +70,11 @@ Apify và tải video dùng suất riêng của dịch vụ (xem "Hàng đợi v
 - **Tiến độ** (`split_video`, `remove_captions`, `render_videos`, `compose_videos`): dòng stderr
   `progress:<đã xong>/<tổng> <ghi chú>`, hoặc `progress:- <ghi chú>` cho giai đoạn chưa đếm được
   (`post_process/progress.py`). apps/api hiện thành thanh tiến độ trên bước.
+- **Lượt dùng Gemini** (các bước gọi Gemini): mỗi câu trả lời Gemini gửi về (đúng hay sai quy tắc) in một dòng stderr
+  `gemini_usage:{"model": ..., "input": N, "cached": N, "output": N, "thoughts": N}` (`post_process/gemini_usage.py`).
+  apps/api lưu vào bảng `gemini_usage` (kèm run, bước, lần chạy thứ mấy trong chuỗi, key Acme đã dùng, run đo chi phí
+  của Dev); chi phí = token × giá của model tại ngày gọi (bảng giá có ngày hiệu lực ở trang admin, tab Chi phí & thu chi
+  AI), phần key Acme cộng vào trần chi phí tháng.
 - **Mã lỗi** (các bước gọi Gemini: 5, 8, 9): mỗi lỗi là một dòng stderr dạng
   `[<script>] <MÃ>: <nội dung>`, định nghĩa trong `post_process/gemini_errors.py`. apps/api lấy mã bằng
   `/\] (E_[A-Z_]+):/` ([process-runner.ts](../apps/api/src/pipeline/process-runner.ts)) và hiện gợi ý xử lý tương ứng.
@@ -324,7 +340,7 @@ Quy tắc kiểm tra (sai thì gửi lỗi lại cho Gemini trong cùng cuộc t
 - mỗi video trong khoảng cho phép ở trên (mặc định 10-20 giây, mục tiêu 15 giây);
 - trong một video mỗi cảnh xuất hiện tối đa một lần;
 - từ `REORDER_MIN_VIDEOS` đến `REORDER_TARGET_VIDEOS` video (nếu có đặt; để trống min = đúng số video);
-- cố gắng dùng mọi cảnh ít nhất một lần (chỉ khi `REORDER_USE_ALL_SCENES=1`, và trừ khi bị bỏ như trên). Gemini được dặn là *cố gắng*: được bỏ cảnh nếu đưa vào sẽ phạm quy tắc khác. Các cảnh bị sót dài tổng cộng không quá `REORDER_UNUSED_OK_PERCENT`% video gốc (mặc định 10, admin chỉnh ở tab Hệ thống → Quy tắc AI) thì không tính là lỗi, kể cả khi kế hoạch còn lỗi khác; log ghi các cảnh bị sót;
+- cố gắng dùng mọi cảnh ít nhất một lần (chỉ khi `REORDER_USE_ALL_SCENES=1`, và trừ khi bị bỏ như trên). Gemini được dặn là *cố gắng*: được bỏ cảnh nếu đưa vào sẽ phạm quy tắc khác. Các cảnh bị sót dài tổng cộng không quá `REORDER_UNUSED_OK_PERCENT`% video gốc (mặc định 10, admin chỉnh ở tab Hệ thống → Quy tắc AI) thì không tính là lỗi, kể cả khi kế hoạch còn lỗi khác. Log và `gem_response.json` (`unused`) ghi các cảnh bị sót;
 - mỗi cảnh thuộc đúng một chủ đề (`topics`); từ 10 cảnh trở lên phải có ít nhất 3 chủ đề, không chủ đề nào quá 60% số cảnh;
 - số chỗ nối đổi chủ đề không quá `REORDER_MAX_SWITCH_PERCENT`%, và chủ đề đã rời thì không quay lại (`REORDER_KEEP_TOPICS_TOGETHER`);
 - mỗi cảnh dùng trong tối đa `REORDER_MAX_SCENE_USES` video;
@@ -332,6 +348,7 @@ Quy tắc kiểm tra (sai thì gửi lỗi lại cho Gemini trong cùng cuộc t
 - mỗi đoạn trùng giữa hai video dài không quá `REORDER_MAX_SHARED_RUN_S` giây;
 - trong một video, mỗi đoạn từ 2 cảnh có số liền nhau tăng dần (giống video gốc) dài không quá `REORDER_SOURCE_RUN_MAX_S` giây;
 - không nối thẳng hai cảnh trong `jump_cuts.json` (`REORDER_AVOID_JUMP_CUTS=1`, đặt 0 để tắt; job cũ không có file thì bỏ qua);
+- Mức suy nghĩ của Gemini ghi rõ trong request (`REORDER_THINKING_LEVEL`, mặc định `medium`; tài khoản Dev chọn được low / medium / high ở hộp Cài đặt xử lý để kiểm thử). Trong một mức Gemini vẫn tự co giãn: đo 17/12 có lần chỉ nghĩ ~2.000 token rồi vi phạm cả 4 video. Vì vậy cuối prompt (và lời nhắc khi gọi lại) có danh sách **tự kiểm tra trước khi trả lời**, chỉ gồm các luật đang bật: thời lượng, lặp scene, đoạn giống video gốc, giật hình, cảnh quay liền bị chia nhỏ, chủ đề, đoạn trùng giữa hai video, scene bị bỏ. Model không nhận mức suy nghĩ (HTTP 400) thì gửi lại một lần không kèm. Không gửi `temperature`: từ Gemini 3.6 Google bỏ qua tham số này.
 - các phần của một cảnh quay dài bị chia đều (`stats.json` → `scene_detection.long_shots_split`) chỉ được dùng trong một video thành một khối liền, đúng thứ tự, không rải ra nhiều chỗ (`REORDER_ONE_BLOCK_PER_SHOT=1`, đặt 0 để tắt). Với luật dùng hết cảnh, dùng một phần của nhóm là đủ.
 
 `reorder.json`:
@@ -575,7 +592,7 @@ python -m post_process.compose_videos <t>/tts.json <job>/output <job>/output/fin
 
 | Ở đâu | Gì |
 |---|---|
-| `.env` | `GEMINI_API_KEY` (chỉ khi chạy tay; app truyền key của profile hoặc key Acme), `GEMINI_MODEL` (bước 5, 8); `SCENE_MAX_S`, `SCENE_PART_S`, `SCENE_TRIM_S` (bước 3); `REORDER_TARGET_VIDEOS`, `TARGET_VIDEO_S`, `REORDER_MAX_SCENE_USES`, `REORDER_MAX_SHARED_PERCENT`, `REORDER_MAX_SHARED_RUN_S`, `REORDER_SOURCE_RUN_TARGET_S`, `REORDER_SOURCE_RUN_MAX_S`, `REORDER_AVOID_JUMP_CUTS`, `REORDER_ONE_BLOCK_PER_SHOT`, `REORDER_MIN_VIDEOS`, `REORDER_USE_ALL_SCENES`, `REORDER_MAX_SWITCH_PERCENT`, `REORDER_KEEP_TOPICS_TOGETHER`, `REORDER_MAX_ATTEMPTS` (bước 5, chạy tay; app dùng `GEMINI_ANSWER_ATTEMPTS=1`); `GEMINI_TTS_MODEL`, `GEMINI_TTS_FALLBACK_MODEL`, `GEMINI_TTS_RPM`, `GEMINI_TTS_VOICES`, `GEMINI_TTS_ACCENT` (bước 9). Đổi `.env` thì phải tạo lại container `api` |
+| `.env` | `GEMINI_API_KEY` (chỉ khi chạy tay; app truyền key của profile hoặc key Acme), `GEMINI_MODEL` (bước 5, 8); `SCENE_MAX_S`, `SCENE_PART_S`, `SCENE_TRIM_S` (bước 3); `REORDER_TARGET_VIDEOS`, `TARGET_VIDEO_S`, `REORDER_MAX_SCENE_USES`, `REORDER_MAX_SHARED_PERCENT`, `REORDER_MAX_SHARED_RUN_S`, `REORDER_SOURCE_RUN_TARGET_S`, `REORDER_SOURCE_RUN_MAX_S`, `REORDER_AVOID_JUMP_CUTS`, `REORDER_ONE_BLOCK_PER_SHOT`, `REORDER_MIN_VIDEOS`, `REORDER_USE_ALL_SCENES`, `REORDER_MAX_SWITCH_PERCENT`, `REORDER_KEEP_TOPICS_TOGETHER`, `REORDER_THINKING_LEVEL` (low / medium / high, mặc định medium; rỗng = để model tự chọn; trong app chỉ tài khoản Dev chọn được), `REORDER_MAX_ATTEMPTS` (bước 5, chạy tay; app dùng `GEMINI_ANSWER_ATTEMPTS=1`); `GEMINI_TTS_MODEL`, `GEMINI_TTS_FALLBACK_MODEL`, `GEMINI_TTS_RPM`, `GEMINI_TTS_VOICES`, `GEMINI_TTS_ACCENT` (bước 9). Đổi `.env` thì phải tạo lại container `api` |
 | Form chạy mới | Tham số trong `packages/shared/src/params.ts` (số video, thời lượng, giọng đọc, nhạc…) ghi đè `.env` cho từng run; key Gemini / Apify lấy từ profile, không từ `.env` |
 | `apps/api/Dockerfile` | Node 24 Alpine, ffmpeg, font Noto, Python + OpenCV/numpy từ `apk`, thư viện còn lại theo `uv.lock` trong `/opt/venv`, `post_process` ở `/app/post_process` |
 | `docker-compose.yml` | service `api`: `./media` -> `/data/media` |

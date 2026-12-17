@@ -11,6 +11,11 @@ import { DbService } from "../db/db.service.js";
 
 const run = promisify(execFile);
 const SAFE_ID = /^[A-Za-z0-9_-]+$/;
+/** Chỉ mở link của Douyin (không để link bất kỳ khiến server gọi tới đâu đó). */
+const DOUYIN_HOST = /^https:\/\/([a-z0-9-]+\.)*(douyin\.com|iesdouyin\.com)(\/|$)/i;
+const RESOLVE_TIMEOUT_MS = 5000;
+const RESOLVE_MAX_HOPS = 3;
+const RESOLVE_CACHE_MAX = 2000;
 
 export interface VideoRow {
   aweme_id: string;
@@ -26,8 +31,9 @@ export interface VideoRow {
 /**
  * Kho video gốc lâu dài: `<media>/library/<awemeId>.mp4` và `.mp3`, đặt tên theo awemeId.
  *
- * - Run có link dạng douyin.com/video/<awemeId> mà video đã có trong kho: bỏ qua Apify (fetchFromLibrary).
- * - Link khác: Apify trả awemeId xong mới biết; có trong kho thì bước tải chỉ chép file từ kho (copyToInput).
+ * - Biết awemeId của link mà video đã có trong kho: bỏ qua Apify (fetchFromLibrary). awemeId đọc thẳng từ link
+ *   (douyin.com/video/<awemeId>), từ run trước cùng link, hoặc từ địa chỉ chuyển hướng của link rút gọn v.douyin.com.
+ * - Không biết được: Apify trả awemeId xong mới biết; có trong kho thì bước tải chỉ chép file từ kho (copyToInput).
  * - Chưa có: tải như cũ rồi chép vào kho (store) cho các lần sau, của mọi người dùng.
  *
  * Bảng `videos` giữ thông tin của từng video (tiêu đề, thời lượng) và run nào đã dùng nó (runs.aweme_id).
@@ -67,21 +73,65 @@ export class VideoLibraryService {
     return row ?? null;
   }
 
-  /** Video của một link: awemeId đọc thẳng từ link, hoặc từ một run trước có đúng link này (link rút gọn). */
+  /**
+   * Video của một link: awemeId đọc thẳng từ link, hoặc từ một run trước có đúng link này, hoặc (link rút gọn
+   * v.douyin.com/...) đọc từ địa chỉ chuyển hướng của link (resolveShortLink). null: không biết, phải hỏi Apify.
+   */
   async awemeIdFor(url: string): Promise<string | null> {
     const direct = parseAwemeId(url);
     if (direct) return direct;
     const [row] = await this.sql<{ aweme_id: string }[]>`
       select aweme_id from runs where source_url = ${url.trim()} and aweme_id is not null order by id desc limit 1`;
-    return row?.aweme_id ?? null;
+    if (row?.aweme_id) return row.aweme_id;
+    return this.resolveShortLink(url);
+  }
+
+  /** link → awemeId đã đọc được (link rút gọn không đổi đích). */
+  private readonly resolved = new Map<string, string>();
+
+  /**
+   * Link rút gọn của Douyin chuyển hướng (302) sang `iesdouyin.com/share/video/<awemeId>`: chỉ đọc header Location,
+   * không tải trang, không gọi Apify. Lỗi mạng, bị chặn, quá RESOLVE_TIMEOUT_MS: null (bước sau gọi Apify như cũ).
+   */
+  async resolveShortLink(url: string): Promise<string | null> {
+    let current = url.trim();
+    if (!DOUYIN_HOST.test(current)) return null;
+    const cached = this.resolved.get(current);
+    if (cached) return cached;
+    try {
+      for (let hop = 0; hop < RESOLVE_MAX_HOPS; hop++) {
+        const res = await fetch(current, {
+          redirect: "manual",
+          signal: AbortSignal.timeout(RESOLVE_TIMEOUT_MS),
+          headers: { "user-agent": "Mozilla/5.0" },
+        });
+        await res.body?.cancel().catch(() => undefined);
+        const location = res.headers.get("location");
+        if (res.status < 300 || res.status >= 400 || !location) return null;
+        const next = new URL(location, current).toString();
+        const id = parseAwemeId(next);
+        if (id) {
+          if (this.resolved.size >= RESOLVE_CACHE_MAX) this.resolved.clear();
+          this.resolved.set(url.trim(), id);
+          return id;
+        }
+        if (!DOUYIN_HOST.test(next)) return null;
+        current = next;
+      }
+    } catch (err) {
+      this.logger.warn(`Không đọc được link rút gọn ${url}: ${(err as Error).message}`);
+    }
+    return null;
   }
 
   /**
-   * Bước "Lấy thông tin video" không cần Apify: link có awemeId và video đã nằm trong kho. null: phải gọi Apify.
+   * Bước "Lấy thông tin video" không cần Apify: biết được awemeId của link (kể cả link rút gọn) và video đã nằm trong
+   * kho. null: phải gọi Apify.
    * Thông tin (tiêu đề, thời lượng) lấy từ bảng videos.
    */
   async fetchFromLibrary(sourceUrl: string): Promise<RunContext | null> {
-    const awemeId = parseAwemeId(sourceUrl);
+    // link rút gọn cũng được: tra run trước cùng link, không thì đọc địa chỉ chuyển hướng
+    const awemeId = await this.awemeIdFor(sourceUrl);
     if (!awemeId || !(await this.hasFiles(awemeId))) return null;
     const row = await this.row(awemeId);
     return {

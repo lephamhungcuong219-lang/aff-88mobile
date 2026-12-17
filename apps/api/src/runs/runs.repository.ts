@@ -40,6 +40,8 @@ interface RunRow {
   resumed_from: string | null;
   start_step: StepKey | null;
   salvage_step: StepKey | null;
+  /** Run đo chi phí của tài khoản Dev: dùng key Acme, không thu tiền. */
+  probe: boolean;
   current_step: StepKey | null;
   failed_step: StepKey | null;
   error_code: string | null;
@@ -61,6 +63,8 @@ interface RunRow {
   charged_videos: number | null;
   charged_free_videos: number;
   refunded_amount: string;
+  cancel_gemini_steps: number | null;
+  cancel_free: boolean;
   storage_bytes: string | null;
   /** Hạn xoá video: chốt lúc run xong (30 ngày nếu lúc đó chủ run có gói dung lượng, không thì 7), hoặc admin đặt tay. */
   keep_until: Date | null;
@@ -86,6 +90,7 @@ interface StepRow {
   last_log: string | null;
   attempts: number | null;
   waiting_for: SlotResource | null;
+  from_cache: boolean;
 }
 
 export type RunPatch = Partial<{
@@ -117,6 +122,7 @@ export type StepPatch = Partial<{
   lastLog: string | null;
   attempts: number | null;
   waitingFor: SlotResource | null;
+  fromCache: boolean;
 }>;
 
 const RUN_COLUMNS: Record<keyof RunPatch, string> = {
@@ -148,6 +154,7 @@ const STEP_COLUMNS: Record<keyof StepPatch, string> = {
   lastLog: "last_log",
   attempts: "attempts",
   waitingFor: "waiting_for",
+  fromCache: "from_cache",
 };
 
 const JSON_COLUMNS = new Set(["context", "result", "progress", "params", "error_params"]);
@@ -181,15 +188,17 @@ export class RunsRepository {
     /** Bước Gemini đã hết lượt: run này giữ các video đạt ở bước đó (--salvage) thay vì gọi lại Gemini. */
     salvageStep?: StepKey;
     reusedSteps?: Map<StepKey, StepRow | undefined>;
+    /** Run đo chi phí của tài khoản Dev (không thu tiền). */
+    probe?: boolean;
   }, outer?: TransactionSql<Record<string, never>>): Promise<number> {
     const body = async (tx: TransactionSql<Record<string, never>>) => {
       const [row] = await tx<{ id: string }[]>`
         insert into runs (status, created_at, source_url, title, params, context, resumed_from, start_step, salvage_step,
-                          profile_id, user_id, key_mode, hold_amount, free_videos_hold)
+                          profile_id, user_id, key_mode, hold_amount, free_videos_hold, probe)
         values ('queued', ${new Date()}, ${input.sourceUrl}, ${input.title ?? null}, ${tx.json(input.params as never)},
                 ${tx.json((input.context ?? {}) as never)}, ${input.resumedFrom ?? null}, ${input.startStep ?? null},
                 ${input.salvageStep ?? null}, ${input.profileId}, ${input.userId ?? null}, ${input.keyMode ?? null}, ${input.hold?.amount ?? 0},
-                ${input.hold?.freeVideos ?? 0})
+                ${input.hold?.freeVideos ?? 0}, ${input.probe ?? false})
         returning id`;
       const id = Number(row!.id);
       // thêm đuôi ngẫu nhiên: id run đếm lại từ 1 khi đổi database, thư mục media/jobs/run-<id> cũ không bị dùng chung
@@ -251,7 +260,7 @@ export class RunsRepository {
     // các truy vấn độc lập chạy song song: mở trang run nhanh hơn khi database ở xa (mỗi lượt ~ một vòng mạng)
     const [row, steps, chain] = await Promise.all([this.getRow(id), this.getStepRows(id), this.chain(id)]);
     if (!row) return null;
-    const runs = await this.geminiStepRuns(chain.ids);
+    const [runs, prior] = await Promise.all([this.geminiStepRuns(chain.ids), this.geminiStepRuns(chain.ids.filter((x) => x !== id))]);
     const failed = steps.find((s) => s.status === "failed")?.step_key ?? row.failed_step;
     const limit = RETRY_LIMITS.maxStepRuns;
     const blockedStep =
@@ -262,7 +271,7 @@ export class RunsRepository {
       context: row.context,
       result: row.result,
       steps: steps.map((s) => this.step(s)),
-      retry: { limit, runs, blockedStep },
+      retry: { limit, runs, prior, blockedStep },
     };
   }
 
@@ -384,6 +393,7 @@ export class RunsRepository {
     return {
       id: Number(row.id),
       status: row.status,
+      probe: !!row.probe,
       sourceUrl: row.source_url,
       jobId: row.job_id ?? `run-${row.id}`,
       title: row.title,
@@ -431,6 +441,8 @@ export class RunsRepository {
       freeVideosHeld: row.free_videos_hold,
       plannedVideos: row.planned_videos,
       refunded: Number(row.refunded_amount),
+      cancelGeminiSteps: row.cancel_gemini_steps,
+      cancelFree: row.cancel_free,
       keptUntil: iso(RunsRepository.keptUntil(row)),
       partsKeptUntil: iso(RunsRepository.partsKeptUntil(row)),
       filesDeletedAt: iso(row.files_deleted_at),
@@ -455,6 +467,7 @@ export class RunsRepository {
       lastLog: row.last_log,
       attempts: row.attempts ?? null,
       waitingFor: row.waiting_for ?? null,
+      fromCache: row.from_cache ?? false,
     };
   }
 }

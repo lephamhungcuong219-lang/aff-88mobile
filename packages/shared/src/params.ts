@@ -33,6 +33,10 @@ interface BaseParam {
   group: ParamGroup;
   /** Cho phép để trống (script tự dùng mặc định / tự quyết). */
   optional?: boolean;
+  /**
+   * Chỉ tài khoản Dev thấy và chỉnh (để kiểm thử). Tài khoản thường: API luôn dùng `fallback`, giao diện không hiện.
+   */
+  devOnly?: boolean;
   target: { env: string } | { cli: StepKey; flag: string };
 }
 
@@ -238,6 +242,16 @@ export const PARAMS: ParamDef[] = [
     label: "Tự chạy lại khi AI trả lời sai", fallback: true,
     help: `Mỗi lần chạy một bước AI (lên kế hoạch video, viết lời thoại, đọc lời thoại) chỉ gọi Gemini 1 lần. Kết quả sai quy tắc thì bật: app tự chạy lại bước đó, gửi lại lỗi để Gemini sửa tiếp trên kết quả trước; tắt: bước dừng lại, bạn xem lỗi rồi tự bấm "Chạy tiếp". Mỗi bước AI chạy tối đa ${RETRY_LIMITS.maxStepRuns} lần cho một link (tính cả lần đầu và các lần tự chạy lại), sau đó phải chạy lại link với cấu hình khác.`,
   },
+  {
+    key: "REORDER_THINKING_LEVEL", kind: "enum", group: "gemini", target: { env: "REORDER_THINKING_LEVEL" }, devOnly: true,
+    label: "Mức suy nghĩ của Gemini (bước Nấu các cảnh)", fallback: "medium",
+    options: [
+      { value: "low", label: "Thấp (low)" },
+      { value: "medium", label: "Vừa (medium, mặc định)" },
+      { value: "high", label: "Cao (high)" },
+    ],
+    help: "Chỉ tài khoản Dev. Mức cao cho Gemini nghĩ sâu hơn trước khi lên kế hoạch: tốn token suy nghĩ hơn, mong là ít phải chạy lại hơn.",
+  },
 ];
 
 export function findParam(key: string): ParamDef | undefined {
@@ -253,8 +267,14 @@ export interface ParamIssue {
  * Kiểm tra và chuẩn hoá giá trị từ form. Tham số không gửi lên thì lấy theo `defaults`.
  * Trả về giá trị đã chuẩn hoá và danh sách lỗi (rỗng = hợp lệ).
  */
-export function validateParams(input: unknown, defaults: ParamValues): { values: ParamValues; issues: ParamIssue[] } {
-  const source = (input && typeof input === "object" ? input : {}) as Record<string, unknown>;
+export function validateParams(
+  input: unknown,
+  defaults: ParamValues,
+  opts: { dev?: boolean } = {},
+): { values: ParamValues; issues: ParamIssue[] } {
+  const source = { ...((input && typeof input === "object" ? input : {}) as Record<string, unknown>) };
+  // tham số chỉ cho Dev: tài khoản thường gửi lên (hoặc chạy lại run cũ của lúc còn là Dev) đều về mặc định
+  if (!opts.dev) for (const def of PARAMS) if (def.devOnly) delete source[def.key];
   const values: ParamValues = {};
   const issues: ParamIssue[] = [];
 

@@ -119,7 +119,10 @@ export const docsEn: DocPage[] = [
                 title: "Take the welcome tour",
                 text: "The first time you open the home page, Acme walks you through each part: the link box, process settings (number of videos, length, voice-over, advanced), Acme’s keys or yours, and how you’re charged. Skip it any time; replay it with \"Replay the tour\" next to Process settings.",
               },
-              { title: "Wait for your run", text: "Follow each step as it runs. You're only charged when a run finishes successfully — failed runs are free." },
+              {
+                title: "Wait for your run",
+                text: "Follow each step as it runs. You're only charged when a run finishes successfully — failed runs are free. To stop, click \"Cancel run\": cancelling before any AI step finishes costs nothing; on Acme’s keys, cancelling after an AI step has finished costs 1,500đ per finished AI step, except for 2 free cancels a week. The Cancel button always shows what you would lose.",
+              },
               {
                 title: "Download your videos",
                 text: "Videos are kept for 7 days on the free plan, so download the ones you want to keep.",
@@ -426,7 +429,12 @@ export const docsEn: DocPage[] = [
             rows: [
               ["Each finished video (your own keys)", "5,000đ service fee (you pay your AI cost separately)"],
               ["Each finished video (Acme’s keys)", "7,000đ — AI cost included, no setup"],
-              ["A run fails or is cancelled", "Free"],
+              ["A run fails", "Free"],
+              ["You cancel before any AI step finishes, or the run uses your own keys", "Free"],
+              [
+                "You cancel a run on Acme’s keys after an AI step has finished",
+                "1,500đ for each AI step finished when you cancel (3 AI steps: at most 4,500đ), except for 2 free cancels a week. The \"Cancel run\" button shows the amount first",
+              ],
               ["You resume a failed run and it finishes", "Charged once"],
               ["You re-run a finished video, from the start or any step", "Charged as a new run"],
             ],
@@ -444,6 +452,7 @@ export const docsEn: DocPage[] = [
             rows: [
               ["First week", "10 free videos on Acme's own keys — no setup needed"],
               ["Weekly free credit", "50,000đ every week (about 10 videos). Resets each week and doesn't stack"],
+              ["Free cancels", "2 a week, reset every Monday (Vietnam time), don't stack. Only a cancel that would cost something uses one"],
               ["Free storage", "200MB. Each video is kept for 7 days. Need more? Buy a storage pack (from 15,000đ / 1GB / 30 days); videos finished while you have a pack are kept for 30 days."],
             ],
           },
@@ -546,6 +555,10 @@ export const docsEn: DocPage[] = [
             kind: "qa",
             items: [
               { q: "Am I charged when a run fails?", a: "No. You're charged only when a run finishes every step and produces videos." },
+              {
+                q: "Am I charged when I cancel a run?",
+                a: "Not if you cancel before any AI step (Plan short videos, Write voiceover, Record voiceover) finishes, or if the run uses your own keys. On Acme’s keys, cancelling after an AI step has finished costs 1,500đ per finished AI step, at most 4,500đ. You get 2 such cancels free every week (reset on Monday). The \"Cancel run\" button shows the amount first, or \"uses 1 free cancel · N/2 left\", and asks you to confirm first.",
+              },
               { q: "Can I close the page while a run is going?", a: "Yes. The run keeps going on our servers. Open History any time to check on it." },
               {
                 q: "A run stopped with an error. What now?",

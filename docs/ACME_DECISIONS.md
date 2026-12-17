@@ -97,7 +97,7 @@ Rủi ro: người dùng bấm chạy tiếp một bước Gemini đang lỗi nh
 - Bước Gemini lỗi mà còn lượt: banner gợi ý chạy tiếp (Gemini sửa tiếp trên kết quả vừa rồi) hoặc chỉnh cấu hình nhẹ hơn; nút hiện số lần còn lại; chi tiết bước ghi số lần app đã tự chạy lại.
 - Hết lượt: chuỗi bị khoá (không chạy tiếp / chạy lại cùng cấu hình), hộp thoại buộc về trang chủ; trang chủ điền sẵn link và **cấu hình nhẹ hơn** (`lighterParams`): bớt 1 video và nới đúng quy tắc của bước lỗi (Plan: không bắt dùng hết cảnh, cho đổi chủ đề tới 60%; lời thoại / giọng đọc: lời ngắn hơn 0,4 âm tiết/giây, tăng tốc tới 1,25×). Người dùng vẫn sửa được trước khi chạy.
 - **Tiếp tục với các video đạt (salvage, chốt 04/12):** hết lượt mà lần lỗi cuối vẫn có video đạt (script báo dòng `salvage:{"good":N,"total":M}` trên stderr), hộp thoại và đầu trang có nút chính "Tiếp tục với N/M video đạt", nút về trang chủ thành nút phụ. Bấm = run mới (`resume` với `salvage: true`, cột `runs.salvage_step`) chạy lại bước bị khoá với `--salvage`: **không gọi Gemini**, chỉ giữ các video đạt từ kết quả các lần trước (kế hoạch cuối, lời thoại đã duyệt, giọng đã đọc) rồi chạy tiếp các bước sau với cấu hình cũ. Lần salvage không tính vào 3 lượt (`attempts = 0`), chỉ tính phí theo số video thành phẩm. Áp dụng cho cả 3 bước Gemini; cần ít nhất 1 video đạt, không có thì `E_NO_GOOD_VIDEOS`.
-- Server từ chối chạy lại link với **đúng** cấu hình của chuỗi đã bị khoá (`E_RETRY_SAME_CONFIG`); chỉ so các tham số ảnh hưởng tới bước Gemini (không tính nhóm "Video đầu ra" và công tắc tự chạy lại).
+- **Chạy lại từ đầu luôn được phép (chốt 17/12):** chuỗi bị khoá chỉ chặn "Chạy tiếp" / "Chạy lại từ bước" của chính chuỗi đó. Chạy lại link từ trang chủ, kể cả với đúng cấu hình cũ, là một chuỗi mới đủ 3 lượt; server không chặn nữa (bỏ `E_RETRY_SAME_CONFIG`). Trang chủ vẫn điền sẵn cấu hình nhẹ hơn làm gợi ý.
 - **VIP (chưa có cơ chế):** khi có hạng VIP (đã nạp / tiêu đủ nhiều để không lỗ), nới con số 3 này cho VIP (ví dụ 5 lần). Chỗ sửa: `RETRY_LIMITS` → hàm theo tài khoản (`retryLimitsFor(user)`), dùng ở `RunsRepository.get` và `PipelineService.execute`.
 - Còn mở: hạn mức tổng theo ngày cho mỗi tài khoản (người dùng vẫn có thể đổi cấu hình liên tục để chạy tiếp), theo dõi tỉ lệ lỗi `E_INVALID_ANSWER` để chỉnh con số 3.
 
@@ -222,6 +222,17 @@ Từ khi có tuần đầu miễn phí và lựa chọn "key của Acme", credit
        bị rải, để người dùng thấy khi xem lại.
   - *Lưu ý:* nên bật bằng công tắc mới (ví dụ `REORDER_ONE_BLOCK_PER_SHOT`, mặc định bật) để so sánh trước / sau. Thử lại trên
     video gốc 7529440433760947456: video 4 và 5 mỗi video chỉ còn một khối 1-2 phần của nhóm 42-50.
+
+## Chi phí AI thật và thu chi (chốt 17/12)
+
+- **Đo thật, không ước tính:** mỗi câu trả lời Gemini (kể cả trả lời sai luật, run lỗi, lần tự chạy lại) ghi số token vào bảng `gemini_usage`, kèm run, bước, lần chạy thứ mấy trong chuỗi, key Acme đã dùng. Chi phí = token × giá của model **tại ngày gọi** × tỉ giá. Không chờ số dư Google cập nhật (trễ nhiều giờ, không tách được từng run).
+- **Bảng giá có ngày hiệu lực** (admin → Chi phí & thu chi AI). Mặc định theo trang giá Google ngày 17/12/2026: gemini-3.8-flash $0.75 / $3.75 (token suy nghĩ tính như output), gemini-3.8-flash-tts $0.50 / $9 (âm thanh); **từ 1/1/2027 gấp đôi**. Tỉ giá mặc định 26.000đ/USD, admin sửa được.
+- **Google đổi giá:** admin thêm một mốc giá cùng model với ngày hiệu lực. Lần gọi trước ngày đó vẫn tính giá cũ; phần Thu chi báo trước chi phí và lãi mỗi video sau ngày đổi giá; trang Hệ thống tự cảnh báo khi lãi mỗi video key Acme (30 ngày, gồm cả run lỗi) dưới 1.000đ, hoặc sẽ dưới mức đó sau mốc giá sắp tới. Khi đó chỉnh giá bán (`PRICE_ACME_KEYS`), giới hạn token suy nghĩ, hoặc số lần chạy lại.
+- **Thu chi theo chuỗi chạy tiếp:** thu = tiền trừ ví của mọi run trong chuỗi; chi = Gemini đo thật của cả chuỗi. Xem được: lãi mỗi video theo loại key, tiền đốt ở chuỗi không ra video, chi phí trung bình của lần chạy 1 / 2 / 3 mỗi bước, chuỗi lỗ nhiều nhất. Key người dùng: Gemini do người dùng trả, chỉ để so sánh.
+- **Ai thấy chi phí:** chỉ admin và tài khoản **Dev** (`users.role = 'dev'`, admin cấp ở chi tiết người dùng). Người dùng thường chỉ thấy số tiền bị trừ; API không gửi chi phí AI cho họ.
+- **Run đo chi phí:** tài khoản Dev bật "Run đo chi phí (Dev)" trong hộp Cài đặt xử lý: dùng key Acme, không giữ chỗ, không trừ tiền, số liệu tách riêng ở trang admin. Chạy tiếp từ run đo chi phí vẫn là run đo chi phí.
+- **Mức suy nghĩ của Gemini (17/12):** bước Nấu các cảnh ghi rõ mức `medium` và thêm danh sách tự kiểm tra vào prompt. Chỉ tài khoản Dev chọn được mức khác (low / medium / high) để kiểm thử; người dùng thường không thấy ô này, gửi lên cũng bị API đưa về medium.
+- **Tạm không đề xuất cấu hình (17/12):** bỏ gợi ý cấu hình của người khác ở hộp Cài đặt xử lý và ở trang run lỗi. Run bị khoá vẫn có nút "Chạy lại với tham số khác có tỉ lệ thành công cao hơn" (tự đổi tham số ở đúng bước lỗi, `lighterParams`), không gọi là "cấu hình nhẹ hơn" nữa.
 
 ## Ghi chú cho Sales
 

@@ -80,7 +80,80 @@ test.describe("Trang Run", () => {
     await expect(page.getByRole("button", { name: "Huỷ lần chạy" })).toHaveCount(0);
   });
 
-  test("lần chạy lỗi: chạy tiếp từ bước bị lỗi", async ({ page, api }) => {
+  test("nút huỷ báo trước phí huỷ: lượt miễn phí của tuần trước, hết lượt thì 1.500đ mỗi bước AI đã xong", async ({ page, api }) => {
+    const run = api.runs.get(106)!.detail;
+    // bước AI "Nấu các cảnh" và "Chuẩn bị nội dung thoại" đã xong
+    run.steps = run.steps.map((s) => (s.key === "gemini_reorder" || s.key === "gemini_voiceover" ? { ...s, status: "success" } : s));
+    await page.goto("/runs/106");
+    await expect(page.getByTestId("cancel-fee")).toHaveText("dùng 1 lượt miễn phí · còn 2/2");
+
+    api.freeCancelsLeft = 0;
+    await page.reload();
+    await expect(page.getByTestId("cancel-fee")).toHaveText("3,000đ");
+    // tốn tiền: hỏi lại trước, "Tiếp tục chạy" thì không huỷ
+    await page.getByRole("button", { name: /Huỷ lần chạy/ }).click();
+    await expect(page.getByTestId("cancel-confirm")).toContainText("Huỷ lúc này sẽ bị trừ 3,000đ");
+    await page.getByRole("button", { name: "Tiếp tục chạy" }).click();
+    expect(api.runs.get(106)?.detail.status).toBe("running");
+    await page.getByRole("button", { name: /Huỷ lần chạy/ }).click();
+    await page.getByRole("button", { name: "Huỷ và trả 3,000đ" }).click();
+    await expect.poll(() => api.runs.get(106)?.detail.status).toBe("cancelled");
+    await expect(page.getByText("Bạn đã huỷ sau khi 2 bước AI chạy xong nên bị trừ 3,000đ phí huỷ.", { exact: false })).toBeVisible();
+  });
+
+  test("huỷ bằng lượt miễn phí: hỏi lại, nói rõ còn bao nhiêu lượt, huỷ xong báo số lượt còn lại", async ({ page, api }) => {
+    const run = api.runs.get(106)!.detail;
+    run.steps = run.steps.map((s) => (s.key === "gemini_reorder" ? { ...s, status: "success" } : s));
+    await page.goto("/runs/106");
+    await page.getByRole("button", { name: /Huỷ lần chạy/ }).click();
+    await expect(page.getByTestId("cancel-confirm")).toContainText("dùng 1 lượt huỷ miễn phí của tuần (còn 2/2, huỷ xong còn 1)");
+    await page.getByRole("button", { name: "Huỷ, dùng 1 lượt miễn phí" }).click();
+    await expect.poll(() => api.runs.get(106)?.detail.status).toBe("cancelled");
+    await expect(page.getByText("Tuần này còn 1 lượt huỷ miễn phí.", { exact: false })).toBeVisible();
+  });
+
+    test("bước AI đang chạy: giữa vòng xoay là số thứ tự lần chạy (gồm các run trước trong chuỗi)", async ({ page, api }) => {
+    const run = api.runs.get(106)!.detail;
+    const at = run.steps.findIndex((s) => s.key === "gemini_reorder");
+    run.steps = run.steps.map((s, i) =>
+      i < at ? { ...s, status: "success" } : i === at ? { ...s, status: "running", attempts: 2 } : { ...s, status: "pending" },
+    );
+    run.currentStep = "gemini_reorder";
+    run.retry = { ...run.retry, prior: { gemini_reorder: 1 } };
+    await page.goto("/runs/106");
+    await expect(page.getByTestId("attempt-gemini_reorder")).toHaveText("3");
+    await expect(page.getByTestId("attempt-gemini_reorder")).toHaveAttribute("title", "Đang chạy lần thứ 3");
+  });
+
+  test("chưa có bước AI nào xong: nút huỷ vẫn báo số lượt miễn phí còn lại, huỷ không hỏi lại", async ({ page, api }) => {
+    api.freeCancelsLeft = 1;
+    await page.goto("/runs/106");
+    await expect(page.getByTestId("cancel-fee")).toHaveText("chưa mất lượt · còn 1/2 lượt miễn phí");
+    await page.getByRole("button", { name: /Huỷ lần chạy/ }).click();
+    await expect.poll(() => api.runs.get(106)?.detail.status).toBe("cancelled");
+  });
+
+  test("key của bạn: huỷ không mất phí dù bước AI đã xong", async ({ page, api }) => {
+    const run = api.runs.get(106)!.detail;
+    run.billing = { ...run.billing!, keyMode: "own" };
+    run.steps = run.steps.map((s) => (s.key === "gemini_reorder" ? { ...s, status: "success" } : s));
+    api.freeCancelsLeft = 0;
+    await page.goto("/runs/106");
+    await expect(page.getByRole("button", { name: "Huỷ lần chạy" })).toBeVisible();
+    await expect(page.getByTestId("cancel-fee")).toHaveCount(0);
+  });
+
+  test("bước lấy kết quả có sẵn trong kho: ghi \"Có sẵn\" và giải thích ở chi tiết bước", async ({ page, api }) => {
+    const run = api.runs.get(104)!.detail;
+    run.steps = run.steps.map((s) => (s.key === "split_video" ? { ...s, fromCache: true } : s));
+    await page.goto("/runs/104");
+    const node = page.getByRole("button", { name: /Cắt cảnh trong video/ });
+    await expect(node).toContainText("Có sẵn");
+    await node.click();
+    await expect(page.getByTestId("step-from-cache")).toContainText("dùng lại kết quả có sẵn");
+  });
+
+    test("lần chạy lỗi: chạy tiếp từ bước bị lỗi", async ({ page, api }) => {
     api.seen = [...GUIDE_KEYS]; // hướng dẫn run lỗi: xem run-failed.spec.ts
     await page.goto("/runs/105");
     const resume = page.getByRole("button", { name: /Chạy tiếp từ bước 6/ });

@@ -57,7 +57,7 @@ export class AdminService {
     const settings = await this.settings.get();
     return {
       counts: Object.fromEntries(Object.entries(counts ?? {}).map(([k, v]) => [k, Number(v ?? 0)])),
-      acme: { costThisMonth: await this.settings.acmeCostThisMonth(), busy: await this.settings.acmeKeysBusy(), ...settings },
+      acme: { costThisMonth: await this.settings.acmeCostBreakdown(), busy: await this.settings.acmeKeysBusy(), ...settings },
     };
   }
 
@@ -154,6 +154,11 @@ export class AdminService {
       const n = body.maxActiveRuns === null || body.maxActiveRuns === "" ? null : Number(body.maxActiveRuns);
       if (n !== null && (!Number.isInteger(n) || n < 1 || n > 50)) throw new BadRequestException("maxActiveRuns: số nguyên 1–50, hoặc để trống");
       await this.sql`update users set max_active_runs = ${n} where id = ${id}`;
+    }
+    if (body.role !== undefined) {
+      // dev: được tạo run đo chi phí (dùng key Acme, không thu tiền)
+      if (body.role !== "user" && body.role !== "dev") throw new BadRequestException("role: user | dev");
+      await this.sql`update users set role = ${body.role} where id = ${id}`;
     }
     if (body.internal !== undefined) {
       if (typeof body.internal !== "boolean") throw new BadRequestException("internal: true | false");

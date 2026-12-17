@@ -35,6 +35,7 @@ export interface UserRow {
   auth_method: AuthMethod;
   status: "active" | "disabled";
   preferred_keys: KeyMode;
+  role: string;
   terms_accepted_at: Date | null;
   guides_seen: string[];
   /** Số lần chạy chưa xong tối đa riêng của tài khoản (null = mặc định của server). */
@@ -297,6 +298,7 @@ export class AuthService {
       phone: row.phone,
       authMethod: row.auth_method,
       preferredKeys: row.preferred_keys,
+      role: row.role === "dev" ? "dev" : "user",
       termsAccepted: !!row.terms_accepted_at,
       guidesSeen: (row.guides_seen ?? []).filter((k): k is GuideKey => (GUIDE_KEYS as readonly string[]).includes(k)),
       createdAt: row.created_at.toISOString(),

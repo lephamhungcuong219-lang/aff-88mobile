@@ -43,3 +43,18 @@ export function stepLabel(key: string): string {
 export function isStepKey(value: unknown): value is StepKey {
   return typeof value === "string" && (STEP_KEYS as readonly string[]).includes(value);
 }
+
+/**
+ * Bước có kết quả cố định, dùng lại được giữa các lần chạy (của mọi người dùng) trên cùng video gốc
+ * (apps/api videos/step-cache.service.ts): cùng video + cùng tham số cắt cảnh luôn ra đúng một kết quả, vì chỉ dùng
+ * ffmpeg / OpenCV, không gọi AI, không có yếu tố ngẫu nhiên.
+ *
+ * KHÔNG thêm bước nào phụ thuộc câu trả lời của Gemini (lên kế hoạch, dựng video theo kế hoạch, lời thoại, đọc thoại,
+ * ghép cuối): AI trả lời khác nhau mỗi lần, và chính sự khác nhau đó làm video của mỗi người không trùng nhau.
+ */
+export const CACHEABLE_STEPS = ["split_video", "compress_clips", "remove_captions"] as const satisfies readonly StepKey[];
+export type CacheableStep = (typeof CACHEABLE_STEPS)[number];
+
+export function isCacheableStep(key: string): key is CacheableStep {
+  return (CACHEABLE_STEPS as readonly string[]).includes(key);
+}

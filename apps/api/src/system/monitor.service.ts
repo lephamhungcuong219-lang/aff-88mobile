@@ -1,7 +1,8 @@
 import { statfs } from "node:fs/promises";
 import { availableParallelism, freemem, loadavg, totalmem, uptime } from "node:os";
 import { Inject, Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from "@nestjs/common";
-import { recommendedConcurrency, type SystemStatusDto } from "@media/shared";
+import { ACME_MARGIN_WARN_PER_VIDEO, recommendedConcurrency, type SystemStatusDto } from "@media/shared";
+import { GeminiUsageService } from "../billing/gemini-usage.service.js";
 import { SettingsService } from "../billing/settings.service.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { DbService } from "../db/db.service.js";
@@ -26,6 +27,7 @@ export class MonitorService implements OnApplicationBootstrap, OnModuleDestroy {
     private readonly alerts: AlertsService,
     private readonly pipeline: PipelineService,
     private readonly settings: SettingsService,
+    private readonly geminiUsage: GeminiUsageService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -92,7 +94,26 @@ export class MonitorService implements OnApplicationBootstrap, OnModuleDestroy {
         "Server này không giữ được hàng đợi (có server khác đang chạy run?): run mới có thể không được xử lý");
 
       const s = await this.settings.get();
-      const cost = await this.settings.acmeCostThisMonth();
+      const breakdown = await this.settings.acmeCostBreakdown();
+      const cost = breakdown.total;
+      await flag(breakdown.unpriced.length > 0, "gemini.unpriced", "warn",
+        `Model Gemini chưa có giá: ${breakdown.unpriced.join(", ")}. Chi phí của chúng chưa tính vào trần key Acme: nhập giá ở trang admin (Chi phí AI)`,
+        { models: breakdown.unpriced });
+
+      // lãi mỗi video của key Acme (30 ngày, gồm cả tiền Gemini đốt ở run lỗi): thấp thì xem lại giá bán hoặc giá Google
+      const eco = await this.geminiUsage.economics(30);
+      const acme = eco.groups.acme;
+      const vnd = (n: number) => `${n.toLocaleString("vi-VN")}đ`;
+      const enough = acme.videos >= 10;
+      await flag(enough && acme.marginPerVideo !== null && acme.marginPerVideo < ACME_MARGIN_WARN_PER_VIDEO, "acme.margin", "warn",
+        `Lãi mỗi video chạy bằng key Acme 30 ngày qua chỉ ${vnd(acme.marginPerVideo ?? 0)} (thu ${vnd(eco.price.acme)}/video, ` +
+          `chi Gemini ${vnd(acme.costPerVideo ?? 0)}/video gồm cả run lỗi): xem tab Thu chi AI ở trang admin`,
+        { marginPerVideo: acme.marginPerVideo, costPerVideo: acme.costPerVideo });
+      const next = eco.upcoming;
+      await flag(enough && !!next && next.marginPerVideo !== null && next.marginPerVideo < ACME_MARGIN_WARN_PER_VIDEO, "acme.margin.upcoming", "warn",
+        `Từ ${next?.from} Google đổi giá: với lượng dùng 30 ngày qua, chi Gemini sẽ là ${vnd(next?.costPerVideo ?? 0)}/video, ` +
+          `lãi mỗi video key Acme còn ${vnd(next?.marginPerVideo ?? 0)}: cân nhắc chỉnh giá trước ngày đó`,
+        { from: next?.from, costPerVideo: next?.costPerVideo, marginPerVideo: next?.marginPerVideo });
       const cap = s.acmeMonthlyCap;
       await flag(cap > 0 && cost >= cap, "acme.cap", "error",
         `Chi phí AI key Acme tháng này ${cost.toLocaleString("vi-VN")}đ đã chạm trần ${cap.toLocaleString("vi-VN")}đ: người dùng không chạy được bằng key Acme (kể cả video miễn phí) tới khi nâng trần`,

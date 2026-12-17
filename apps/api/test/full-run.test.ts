@@ -22,16 +22,29 @@ describe("chạy trọn run với post_process giả", () => {
   });
 
   /** Tạo run (bỏ qua bước Apify), rồi bật server chạy hàng đợi với kế hoạch `plan`; chờ run kết thúc. */
-  async function runWith(plan: Record<string, StepPlan>, n: number, watch?: (worker: Api, id: number) => Promise<void>) {
+  async function runWith(plan: Record<string, StepPlan>, n: number, watch?: (worker: Api, id: number) => Promise<void>, opts: { probe?: boolean } = {}) {
     const fake = fakePostProcess();
     const setup = await boot({ PIPELINE_WORKER: "0" });
     apis.push(setup);
     schemas.push(setup.schema);
     await seedAcmeKeys(await setup.admin());
     const c = setup.client();
-    await c.login(`full-${n}@example.com`);
-    const r = await c.post("/api/runs", { sourceUrl: DOUYIN(n), keyMode: "acme", params: { REORDER_TARGET_VIDEOS: 3 } });
+    const userId = await c.login(`full-${n}@example.com`);
+    if (opts.probe) {
+      // run đo chi phí: chỉ tài khoản Dev
+      const refused = await c.post("/api/runs", { sourceUrl: DOUYIN(n), probe: true, params: { REORDER_TARGET_VIDEOS: 3 } });
+      assert.equal(refused.status, 403);
+      await setup.sql`update users set role = 'dev' where id = ${userId}`;
+    }
+    const r = await c.post("/api/runs", {
+      sourceUrl: DOUYIN(n),
+      keyMode: "acme",
+      probe: opts.probe,
+      params: { REORDER_TARGET_VIDEOS: 3, REORDER_THINKING_LEVEL: "high" },
+    });
     assert.equal(r.status, 201, JSON.stringify(r.body));
+    // mức suy nghĩ chỉ tài khoản Dev chỉnh được; tài khoản thường gửi lên vẫn về mặc định
+    assert.equal(r.body.params.REORDER_THINKING_LEVEL, opts.probe ? "high" : "medium");
     const id: number = r.body.id;
     await setup.sql`update runs set context = ${setup.sql.json({ awemeId: "7400", videoUrl: "https://e/v.mp4", musicUrl: "https://e/m.mp3", title: "Video thử" })} where id = ${id}`;
     const from = STEPS.findIndex((s) => s.key === "download_media");
@@ -159,5 +172,114 @@ describe("chạy trọn run với post_process giả", () => {
     assert.equal(detail.billing.chargedVideos, 1);
     assert.equal(detail.billing.held, 0);
     await worker.close();
+  });
+
+  it("đo lượt dùng Gemini thật: ghi từng lần gọi, tính tiền theo bảng giá, cộng vào trần key Acme", async () => {
+    const usage = (o: object) => `gemini_usage:${JSON.stringify(o)}`;
+    const { id, detail, admin, worker } = await runWith(
+      {
+        gemini_reorder: {
+          stderr: [
+            usage({ model: "gemini-3.8-flash", input: 1_000_000, cached: 0, output: 100_000, thoughts: 100_000 }),
+            usage({ model: "gemini-3.8-flash", input: 200_000, cached: 100_000, output: 0, thoughts: 0 }),
+            "gemini_usage:{không phải json",
+          ],
+        },
+        gemini_tts: { stderr: [usage({ model: "gemini-test-tts", input: 1_000, output: 2_000 })] },
+        compose_videos: { videos: 2 },
+      },
+      203,
+    );
+    try {
+      assert.equal(detail.status, "success");
+      const rows = await worker.sql<{ step: string; key_mode: string; acme_key_id: string | null }[]>`
+        select step, key_mode, acme_key_id from gemini_usage where run_id = ${id} order by id`;
+      assert.deepEqual(rows.map((r) => [r.step, r.key_mode]), [["gemini_reorder", "acme"], ["gemini_reorder", "acme"], ["gemini_tts", "acme"]]);
+      assert.equal(detail.aiCost, undefined, "người dùng thường không thấy chi phí AI của run");
+      const asAdmin = (await admin.get(`/api/acmeemca/kratos/runs/${id}`)).body;
+      assert.equal(asAdmin.aiCost.calls, 3);
+      assert.ok(rows.every((r) => r.acme_key_id !== null), "ghi key Gemini của Acme đã dùng");
+
+      // (1.000.000 × 0,75 + 200.000 × 3,75) + (100.000 × 0,75 + 100.000 × 0,075) = 1,5825 USD / 1 triệu
+      const report = (await admin.get("/api/acmeemca/kratos/gemini-usage?days=1")).body;
+      assert.equal(report.total.acme.calls, 3);
+      assert.equal(report.total.acme.costUsd, null, "có model chưa có giá");
+      assert.deepEqual(report.unpriced, ["gemini-test-tts"]);
+      const reorder = report.byStep.find((s: { step: string }) => s.step === "gemini_reorder");
+      assert.equal(reorder.calls, 2);
+      assert.ok(Math.abs(reorder.costUsd - 1.5825) < 1e-9, String(reorder.costUsd));
+      assert.equal(report.topRuns[0].runId, id);
+
+      let cost = (await admin.get("/api/acmeemca/kratos/overview")).body.acme.costThisMonth;
+      assert.equal(cost.gemini, Math.round(1.5825 * 26_000));
+      assert.equal(cost.apify, 100, "Apify ước tính cho run đã đo");
+      assert.equal(cost.legacy, 0, "run đã đo không dùng số ước tính cũ");
+      assert.deepEqual(cost.unpriced, ["gemini-test-tts"]);
+
+      // nhập giá cho model TTS và đổi tỉ giá: chi phí tính lại theo giá mới
+      const put = await admin.put("/api/acmeemca/kratos/settings", {
+        geminiPrices: { "gemini-test-tts": [{ from: null, input: 1, output: 10 }] },
+        usdVnd: 25_000,
+      });
+      assert.equal(put.status, 200, JSON.stringify(put.body));
+      cost = (await admin.get("/api/acmeemca/kratos/overview")).body.acme.costThisMonth;
+      assert.equal(cost.gemini, Math.round((1.5825 + 0.021) * 25_000));
+      assert.deepEqual(cost.unpriced, []);
+      assert.equal(cost.total, cost.gemini + cost.apify + cost.legacy);
+      const bad = await admin.put("/api/acmeemca/kratos/settings", { geminiPrices: { "x y": [{ from: null, input: -1, output: 1 }] } });
+      assert.equal(bad.status, 400);
+
+      // giá có ngày hiệu lực: mốc giá từ ngày mai không đổi chi phí hôm nay, nhưng hiện ở ước tính "sau ngày đổi giá"
+      const tomorrow = new Date(Date.now() + 36 * 3600_000).toLocaleString("sv-SE", { timeZone: "Asia/Ho_Chi_Minh" }).slice(0, 10);
+      const later = await admin.put("/api/acmeemca/kratos/settings", {
+        geminiPrices: { "gemini-test-tts": [{ from: null, input: 1, output: 10 }, { from: tomorrow, input: 2, output: 20 }] },
+      });
+      assert.equal(later.status, 200, JSON.stringify(later.body));
+      assert.equal((await admin.get("/api/acmeemca/kratos/overview")).body.acme.costThisMonth.gemini, cost.gemini, "giá ngày mai chưa áp dụng");
+      const eco = (await admin.get("/api/acmeemca/kratos/economics?days=1")).body;
+      assert.ok(eco.groups, JSON.stringify(eco));
+      assert.equal(eco.groups.acme.chains, 1);
+      assert.equal(eco.groups.acme.videos, 2);
+      assert.equal(eco.groups.acme.revenueVnd, detail.billing.charged);
+      assert.equal(eco.groups.acme.costVnd, Math.round((1.5825 + 0.021) * 25_000));
+      assert.ok(eco.upcoming && eco.upcoming.from <= tomorrow, JSON.stringify(eco.upcoming));
+      const firstTry = eco.attempts.find((a: { step: string; attempt: number }) => a.step === "gemini_reorder" && a.attempt === 1);
+      assert.equal(firstTry.calls, 2);
+      assert.equal(firstTry.ok, 1);
+    } finally {
+      await worker.close();
+    }
+  });
+
+  it("run đo chi phí của tài khoản Dev: dùng key Acme, không thu tiền, số liệu tách riêng", async () => {
+    const usage = (o: object) => `gemini_usage:${JSON.stringify(o)}`;
+    const { id, detail, admin, worker } = await runWith(
+      {
+        gemini_reorder: { stderr: [usage({ model: "gemini-3.8-flash", input: 100_000, output: 10_000, thoughts: 0 })] },
+        compose_videos: { videos: 2 },
+      },
+      204,
+      undefined,
+      { probe: true },
+    );
+    try {
+      assert.equal(detail.status, "success");
+      assert.equal(detail.probe, true);
+      assert.equal(detail.billing.charged, 0, "không thu tiền");
+      assert.equal(detail.aiCost.calls, 1, "tài khoản Dev thấy chi phí AI của run");
+      assert.ok(detail.aiCost.vnd > 0);
+      assert.deepEqual(detail.aiCost.steps.map((x: { step: string; attempt: number }) => [x.step, x.attempt]), [["gemini_reorder", 1]]);
+      const [row] = await worker.sql<{ probe: boolean; key_mode: string }[]>`select probe, key_mode from gemini_usage where run_id = ${id}`;
+      assert.deepEqual({ ...row }, { probe: true, key_mode: "acme" });
+      const eco = (await admin.get("/api/acmeemca/kratos/economics?days=1")).body;
+      assert.ok(eco.groups, JSON.stringify(eco));
+      assert.equal(eco.groups.probe.chains, 1);
+      assert.equal(eco.groups.acme.chains, 0);
+      assert.ok(eco.groups.probe.costVnd > 0);
+      const report = (await admin.get("/api/acmeemca/kratos/gemini-usage?days=1")).body;
+      assert.equal(report.total.probe.calls, 1);
+    } finally {
+      await worker.close();
+    }
   });
 });

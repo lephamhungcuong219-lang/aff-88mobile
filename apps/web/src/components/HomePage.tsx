@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { applySuggestion, lighterParams, PARAMS, WELCOME_GUIDES, type GuideKey, type ParamValues, type VideoLookupDto } from "@media/shared";
+import { lighterParams, PARAMS, WELCOME_GUIDES, type GuideKey, type ParamValues, type VideoLookupDto } from "@media/shared";
 import { api, ApiError } from "@/client/api";
 import { rememberRun } from "@/client/run-cache";
 import { useT } from "@/i18n/client";
@@ -39,12 +39,12 @@ export function HomePage() {
   }, []);
   /** Video của link đang dán (đã từng có người chạy chưa, dài bao nhiêu, cấu hình được chấm cao). */
   const [insight, setInsight] = useState<VideoLookupDto | null>(null);
-  /**
-   * Về từ một run bị khoá / lỗi: cấu hình đã điền sẵn. `community`: cấu hình người khác đã chạy cùng video thành công
-   * (apps/api videos/suggestions.ts); không có thì cấu hình nhẹ hơn tự tính (retry.ts).
-   */
-  const [prefill, setPrefill] = useState<{ runId: number; changed: string[]; before: ParamValues; after: ParamValues; community: boolean } | null>(null);
+  /** Về từ một run bị khoá / lỗi: đã điền sẵn tham số khác có tỉ lệ thành công cao hơn (retry.ts). */
+  const [prefill, setPrefill] = useState<{ runId: number; changed: string[]; before: ParamValues; after: ParamValues } | null>(null);
   const keys: KeyMode = account?.acmeKeysBusy ? "own" : (account?.preferredKeys ?? "acme");
+  /** Tài khoản Dev: chạy dạng đo chi phí (key Acme, không trừ tiền, số liệu ở trang admin). */
+  const isDev = account?.user?.role === "dev";
+  const [probe, setProbe] = useState(false);
   /**
    * Hướng dẫn làm quen: tự hiện cho tài khoản chưa xem (mỗi bước một khoá trong users.guides_seen), hoặc khi người
    * dùng bấm "Xem lại hướng dẫn" (replay: không ghi gì lên server). Khoá `n` đổi để mở lại GuideTour từ đầu.
@@ -94,17 +94,14 @@ export function HomePage() {
       setDefaults(d);
       setForm(d);
       if (!from) return;
-      // ?from=<runId>: cấu hình của run đó, nhẹ hơn ở đúng bước đã lỗi (packages/shared retry.ts)
-      const [old, suggested] = await Promise.all([
-        api.run(from).catch(() => null),
-        api.runSuggestion(from).then((r) => r.suggestion, () => null),
-      ]);
+      // ?from=<runId>: cấu hình của run đó, đổi sang tham số có tỉ lệ thành công cao hơn ở đúng bước đã lỗi (retry.ts)
+      const old = await api.run(from).catch(() => null);
       if (!old) return;
       const failed = old.retry.blockedStep ?? old.steps.find((x) => x.status === "failed")?.key ?? null;
       const base = { ...FALLBACK, ...(s?.defaults ?? {}), ...old.params };
-      const { params, changed } = suggested ? applySuggestion(base, suggested) : lighterParams(base, failed);
+      const { params, changed } = lighterParams(base, failed);
       setForm(formFromValues(params));
-      setPrefill({ runId: old.id, changed, before: old.params, after: params, community: !!suggested });
+      setPrefill({ runId: old.id, changed, before: old.params, after: params });
     })();
     // Link đã dán trước khi phải đăng nhập / mở lại từ "Chạy lại"
     const draft = search.get("url") ?? sessionStorage.getItem(DRAFT_KEY);
@@ -152,7 +149,7 @@ export function HomePage() {
     setSubmitting(true);
     setError(null);
     try {
-      const created = await api.create(url.trim(), valuesFromForm(form), keys);
+      const created = await api.create(url.trim(), valuesFromForm(form), keys, isDev && probe);
       void refreshAccount();
       sessionStorage.removeItem(DRAFT_KEY);
       rememberRun(created); // trang run mở ra có ngay dữ liệu, không chờ SSE
@@ -231,7 +228,7 @@ export function HomePage() {
         </form>
         {prefill && (
           <div className="callout hero__prefill">
-            <span className="callout__title">{prefill.community ? t.home.retrySuggested(prefill.runId) : t.home.retryPrefill(prefill.runId)}</span>
+            <span className="callout__title">{t.home.retryPrefill(prefill.runId)}</span>
             {prefill.changed.length > 0 && (
               <span>
                 {t.home.retryChanged}{" "}
@@ -275,6 +272,8 @@ export function HomePage() {
           original={original}
           setOriginal={setOriginal}
           insight={insight}
+          probe={isDev ? probe : undefined}
+          setProbe={isDev ? setProbe : undefined}
         />
       )}
 

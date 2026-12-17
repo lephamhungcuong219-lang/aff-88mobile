@@ -272,6 +272,10 @@ function TxRow({ tx }: { tx: TxDto }) {
             : t.billing.tx.runAcme(when, paidVideos, money(PRICE_ACME_KEYS));
       break;
     }
+    case "run_cancel":
+      title = t.billing.tx.runCancelled(tx.runId ?? 0);
+      detail = m.freeCancel ? t.billing.tx.cancelFree(when) : t.billing.tx.cancelFee(when, Number(m.geminiSteps ?? 0));
+      break;
     case "run_failed":
       title = t.billing.tx.runFailed(tx.runId ?? 0);
       detail = t.billing.tx.notCharged(when);

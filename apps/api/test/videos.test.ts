@@ -69,11 +69,22 @@ describe("kho video và gợi ý cấu hình", () => {
     // Apify không được gọi ở cả hai run (run đầu bỏ qua bước Apify, run sau lấy từ kho)
     const realFetch = globalThis.fetch;
     let apifyCalls = 0;
+    const shortHits: string[] = [];
     globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       if (String(input).includes("api.apify.com")) {
         apifyCalls += 1;
         return new Response("không được gọi", { status: 500 });
       }
+      // link rút gọn: Douyin chuyển hướng sang trang chia sẻ có awemeId (một lần qua link rút gọn trung gian)
+      if (String(input).startsWith("https://v.douyin.com/short1")) {
+        shortHits.push(String(input));
+        assert.equal(init?.redirect, "manual", "chỉ đọc chuyển hướng, không đi theo");
+        return new Response(null, { status: 302, headers: { location: "https://v.douyin.com/short2/" } });
+      }
+      if (String(input).startsWith("https://v.douyin.com/short2")) {
+        return new Response(null, { status: 301, headers: { location: `https://www.iesdouyin.com/share/video/${awemeId}/?region=VN` } });
+      }
+      if (String(input).startsWith("https://v.douyin.com/broken")) return new Response("ok", { status: 200 });
       return realFetch(input, init);
     }) as typeof fetch;
     try {
@@ -106,6 +117,25 @@ describe("kho video và gợi ý cấu hình", () => {
       assert.ok(existsSync(path.join(input, `${awemeId}.mp3`)));
       const fetchStep = d2.steps.find((s: { key: string }) => s.key === "fetch_info");
       assert.match(fetchStep.lastLog, /kho/);
+
+      // run 3: link rút gọn của cùng video: đọc awemeId từ chuyển hướng, lấy từ kho, vẫn không gọi Apify
+      const r3 = await c.post("/api/runs", { sourceUrl: "https://v.douyin.com/short1/", keyMode: "acme", params });
+      assert.equal(r3.status, 201, JSON.stringify(r3.body));
+      await waitDone(api, r3.body.id);
+      const d3 = (await c.get(`/api/runs/${r3.body.id}`)).body;
+      assert.equal(d3.status, "success", JSON.stringify(d3.steps.filter((s: { status: string }) => s.status !== "success")));
+      assert.equal(apifyCalls, 0, "link rút gọn cũng không gọi Apify");
+      assert.equal(d3.context.awemeId, awemeId);
+      assert.equal(d3.context.fromLibrary, true);
+      assert.equal(shortHits.length, 1);
+      // hộp Cài đặt xử lý nhận ra video của link rút gọn (đã nhớ, không mở link lần nữa)
+      const look = (await c.get(`/api/videos/lookup?url=${encodeURIComponent("https://v.douyin.com/short1/")}`)).body;
+      assert.equal(look.awemeId, awemeId);
+      assert.equal(look.stored, true);
+      assert.equal(shortHits.length, 1);
+      // link không chuyển hướng: không biết awemeId (sẽ gọi Apify như cũ)
+      const unknown = (await c.get(`/api/videos/lookup?url=${encodeURIComponent("https://v.douyin.com/broken/")}`)).body;
+      assert.equal(unknown.awemeId, null);
     } finally {
       globalThis.fetch = realFetch;
     }

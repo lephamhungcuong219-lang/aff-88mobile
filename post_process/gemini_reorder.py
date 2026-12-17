@@ -120,12 +120,14 @@ try:  # python -m post_process.gemini_reorder
     from post_process.gemini_errors import (E_AUTH, E_INVALID_ANSWER, E_NETWORK, E_NO_OUTPUT,
                                             E_UNEXPECTED, GeminiError, format_error, http_error,
                                             is_daily_quota, parse_retry_after)
+    from post_process.gemini_usage import report_usage
     from post_process.job_stats import stats_path, update_stats
     from post_process.continuation import answer_attempts, fingerprint, load_state, report_salvage, save_state
     from post_process.errors import E_NO_GOOD_VIDEOS
 except ImportError:  # python post_process/gemini_reorder.py
     from gemini_errors import (E_AUTH, E_INVALID_ANSWER, E_NETWORK, E_NO_OUTPUT, E_UNEXPECTED,
                                GeminiError, format_error, http_error, is_daily_quota, parse_retry_after)
+    from gemini_usage import report_usage
     from job_stats import stats_path, update_stats
     from continuation import answer_attempts, fingerprint, load_state, report_salvage, save_state
     from errors import E_NO_GOOD_VIDEOS
@@ -155,6 +157,23 @@ MAX_SHARED_RUN_S = 3.0   # longest run of consecutive scenes (same scenes, same 
 USE_ALL_SCENES = True
 # "Cố gắng dùng mọi scene": các scene bị bỏ được tổng tới chừng này phần thời lượng video gốc (REORDER_UNUSED_OK_PERCENT).
 UNUSED_OK_RATIO = 0.10
+# Mức suy nghĩ của Gemini cho bước lên kế hoạch (REORDER_THINKING_LEVEL: low / medium / high). Trong một mức, Gemini tự
+# co giãn theo độ khó nó cảm nhận: đo 17/12 có lần chỉ nghĩ ~2.000 token rồi vi phạm cả 4 video, lần khác ~40.000 token.
+# Chốt 17/12: giữ medium (đúng mặc định của gemini-3.8-flash, ghi rõ để model sau đổi mặc định cũng không đổi theo) và
+# thêm bước tự kiểm tra vào prompt (self_check trong rule_values) để Gemini dùng phần suy nghĩ vào việc soát luật.
+# Rỗng = để Gemini tự chọn (mặc định của model).
+THINKING_LEVELS = ("low", "medium", "high")
+DEFAULT_THINKING_LEVEL = "medium"
+
+
+def thinking_level() -> str | None:
+    raw = os.environ.get("REORDER_THINKING_LEVEL")
+    value = (DEFAULT_THINKING_LEVEL if raw is None else raw).strip().lower()
+    if not value or value in ("0", "default", "auto"):
+        return None
+    if value not in THINKING_LEVELS:
+        raise SystemExit(f"REORDER_THINKING_LEVEL must be one of {', '.join(THINKING_LEVELS)} (got {raw!r})")
+    return value
 MAX_SWITCH_RATIO = 0.45     # joints of a video that may change the topic; 1 = no limit
 KEEP_TOPICS_TOGETHER = True
 EDGE_BLOCK_SCENES = 2       # an opening/closing block of at most this many scenes may show any topic
@@ -226,6 +245,8 @@ QUY TẮC BẮT BUỘC (sẽ được kiểm tra tự động):
   không đếm bằng "vạn", không nhắc sàn / app / dịp lễ / tiếng lóng chỉ có ở Trung Quốc (Taobao, 618, yyds...), đổi đơn vị
   kiểu Trung (cân 斤, tấc 寸...) sang kg, cm... Lời thoại sẽ được viết từ các trường này.
   Riêng "source_script_vi" là bản dịch sát để đối chiếu, giữ đúng như lời gốc.
+
+{self_check}
 """
 
 FIX_PROMPT = """\
@@ -238,6 +259,8 @@ Nếu một video quá ngắn vì góc của nó thiếu cảnh, hãy kết hợ
 hoặc gộp nó với video khác. Khi phải tách hai scene, ưu tiên xen scene CÙNG chủ đề để không làm đứt mạch.
 Nhắc lại: {length_fix}, {count_fix}{coverage_fix}
 {coherence_fix}{reuse_fix}{source_fix}{jump_fix}{shot_fix}không lặp scene trong cùng một video.
+
+Sửa xong một lỗi rất dễ sinh lỗi mới ở chỗ khác, nên {self_check_fix}
 """
 
 SCENE_ITEM = {
@@ -694,7 +717,44 @@ def rule_values(scenes: list[dict], policy: dict) -> dict:
             + (" Với luật dùng hết scene, dùng ít nhất MỘT phần của mỗi nhóm là đủ.\n" if policy["cover_all"] else "\n")
             + f"{shots}\n")
         values["shot_fix"] = "mỗi cảnh quay liền bị chia nhỏ chỉ dùng thành một khối liền trong một video, "
+    checks = self_checks(policy)
+    values["self_check"] = (
+        "TỰ KIỂM TRA TRƯỚC KHI TRẢ LỜI (làm trong phần suy nghĩ, không ghi vào câu trả lời): kế hoạch sẽ bị máy kiểm tra\n"
+        "từng luật ở trên, sai một luật là phải làm lại. Vì vậy với TỪNG video, rà lần lượt:\n"
+        + "\n".join(f"{i}. {name}: {detail}" for i, (name, detail) in enumerate(checks, 1))
+        + "\nThấy vi phạm thì sửa, rồi rà lại TỪ ĐẦU cả kế hoạch (sửa một chỗ hay làm hỏng chỗ khác). "
+        "Chỉ trả lời khi mọi video đều đạt.")
+    values["self_check_fix"] = (
+        "trước khi trả lời hãy rà lại TỪ ĐẦU từng video theo danh sách: "
+        + ", ".join(name.lower() for name, _ in checks)
+        + ". Chỉ trả lời khi mọi video đều đạt.")
     return values
+
+
+def self_checks(policy: dict) -> list[tuple[str, str]]:
+    """The checklist Gemini is asked to walk through before answering: only the rules that are on."""
+    checks = [("Tổng thời lượng", f"cộng thời lượng từng scene theo bảng, phải trong {MIN_VIDEO_S:.0f}-{MAX_VIDEO_S:.0f} giây."),
+              ("Lặp scene", "không scene nào xuất hiện hai lần trong cùng video.")]
+    if SOURCE_RUN_MAX_S > 0:
+        checks.append(("Đoạn giống video gốc", f"mọi đoạn scene số tăng liền nhau (n, n+1, ...) cộng lại không quá "
+                      f"{SOURCE_RUN_MAX_S:g} giây."))
+    if JUMP_CUTS:
+        checks.append(("Giật hình", "từng cặp scene đứng liền nhau, tra danh sách cặp KHÔNG được nối thẳng."))
+    if SPLIT_SHOTS:
+        checks.append(("Cảnh quay liền bị chia nhỏ", "mỗi nhóm chỉ là một khối liền, đúng thứ tự."))
+    if KEEP_TOPICS_TOGETHER or MAX_SWITCH_RATIO < 1:
+        rule = []
+        if MAX_SWITCH_RATIO < 1:
+            rule.append(f"đếm số chỗ nối đổi chủ đề, không quá {MAX_SWITCH_RATIO * 100:g}% số chỗ nối")
+        if KEEP_TOPICS_TOGETHER:
+            rule.append("đã rời chủ đề thì không quay lại")
+        checks.append(("Chủ đề", f"{', '.join(rule)}."))
+    if MAX_SHARED_RUN_S > 0 and not FULL_SOURCE:
+        checks.append(("Đoạn trùng giữa hai video", f"so video này với TỪNG video khác, mọi đoạn scene giống nhau cùng thứ tự "
+                      f"không quá {MAX_SHARED_RUN_S:g} giây."))
+    if policy.get("cover_all"):
+        checks.append(("Scene bị bỏ", "sau khi rà xong mọi video, liệt kê scene chưa được dùng, tổng thời lượng không quá mức cho phép."))
+    return checks
 
 
 def source_audio(scenelog: Path) -> bytes | None:
@@ -754,17 +814,28 @@ def build_request(scenes: list[dict], clips_dir: Path, policy: dict, audio: byte
             "Compress clips smaller (compress_clips.py --short-side 360)."
         )
 
-    return {
-        "contents": [{"role": "user", "parts": parts}],
-        "generationConfig": {
-            "responseMimeType": "application/json",
-            "responseSchema": RESPONSE_SCHEMA,
-            "temperature": 0.8,
-        },
-    }
+    # Không gửi temperature: từ Gemini 3.6 Google bỏ qua tham số này (và sẽ trả lỗi 400 ở các bản sau).
+    config: dict = {"responseMimeType": "application/json", "responseSchema": RESPONSE_SCHEMA}
+    level = thinking_level()
+    if level:
+        config["thinkingConfig"] = {"thinkingLevel": level}
+    return {"contents": [{"role": "user", "parts": parts}], "generationConfig": config}
 
 
 def call_gemini(body: dict, model: str, api_key: str) -> dict:
+    try:
+        return _call_gemini(body, model, api_key)
+    except GeminiError as exc:
+        # Model không nhận mức suy nghĩ (HTTP 400): gửi lại một lần không kèm, để model tự chọn, thay vì làm hỏng bước.
+        config = body.get("generationConfig") or {}
+        if "thinkingConfig" not in config or exc.params.get("status") != 400:
+            raise
+        log("Gemini refused thinkingConfig, retrying with the model's default thinking")
+        body["generationConfig"] = {k: v for k, v in config.items() if k != "thinkingConfig"}
+        return _call_gemini(body, model, api_key)
+
+
+def _call_gemini(body: dict, model: str, api_key: str) -> dict:
     request = urllib.request.Request(
         API_URL.format(model=model),
         data=json.dumps(body).encode("utf-8"),
@@ -775,7 +846,9 @@ def call_gemini(body: dict, model: str, api_key: str) -> dict:
         delay = 5 * 2 ** (attempt - 1)
         try:
             with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_S) as response:
-                return json.loads(response.read().decode("utf-8"))
+                data = json.loads(response.read().decode("utf-8"))
+            report_usage(model, data)  # billed even when the answer turns out invalid
+            return data
         except HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")[:2000]
             if exc.code == 429 and is_daily_quota(detail):
@@ -1391,6 +1464,7 @@ def main() -> int:
         log(f"Coherence: at most {MAX_SWITCH_RATIO * 100:g}% of the joints change the topic, "
             f"topics kept together: {'yes' if KEEP_TOPICS_TOGETHER else 'no'}, "
             f"every scene used: {f'try (up to {UNUSED_OK_RATIO:.0%} may be left out)' if USE_ALL_SCENES else 'no'}")
+        log(f"Thinking level: {thinking_level() or 'model default'}")
         policy = video_policy(scenes, target_videos())
         for note in policy["notes"]:
             log(f"REORDER_TARGET_VIDEOS: {note}")

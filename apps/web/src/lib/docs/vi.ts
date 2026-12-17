@@ -119,7 +119,10 @@ export const docsVi: DocPage[] = [
                 title: "Xem hướng dẫn làm quen",
                 text: "Lần đầu vào trang chủ, Acme dẫn bạn qua từng phần: ô dán link, cài đặt xử lý (số video, thời lượng, giọng đọc, nâng cao), chọn key của Acme hay key của bạn, và cách tính phí. Bỏ qua được bất cứ lúc nào; xem lại bằng nút \"Xem lại hướng dẫn\" cạnh nút Cài đặt xử lý.",
               },
-              { title: "Chờ lần chạy", text: "Theo dõi từng bước khi chạy. Bạn chỉ bị trừ phí khi lần chạy hoàn tất — chạy lỗi thì miễn phí." },
+              {
+                title: "Chờ lần chạy",
+                text: "Theo dõi từng bước khi chạy. Bạn chỉ bị trừ phí khi lần chạy hoàn tất — chạy lỗi thì miễn phí. Muốn dừng thì bấm \"Huỷ lần chạy\": huỷ trước khi bước AI nào xong thì không mất gì; với key của Acme, huỷ sau khi đã có bước AI xong thì mất 1,500đ mỗi bước AI đã xong, trừ 2 lần huỷ miễn phí mỗi tuần. Nút Huỷ luôn ghi trước số tiền sẽ mất.",
+              },
               {
                 title: "Tải video về",
                 text: "Gói miễn phí lưu video 7 ngày, nên hãy tải về những video bạn muốn giữ.",
@@ -426,7 +429,12 @@ export const docsVi: DocPage[] = [
             rows: [
               ["Mỗi video thành phẩm (key của bạn)", "Phí dịch vụ 5,000đ (chi phí AI bạn trả riêng)"],
               ["Mỗi video thành phẩm (key của Acme)", "7,000đ — đã gồm chi phí AI, không cần thiết lập"],
-              ["Lần chạy lỗi hoặc bị huỷ", "Miễn phí"],
+              ["Lần chạy lỗi", "Miễn phí"],
+              ["Huỷ trước khi bước AI nào xong, hoặc chạy bằng key của bạn", "Miễn phí"],
+              [
+                "Huỷ lần chạy dùng key của Acme sau khi đã có bước AI xong",
+                "1,500đ cho mỗi bước AI đã xong lúc bấm huỷ (có 3 bước AI: tối đa 4,500đ), trừ 2 lần huỷ miễn phí mỗi tuần. Nút \"Huỷ lần chạy\" ghi trước số tiền sẽ mất",
+              ],
               ["Chạy tiếp một lần chạy lỗi và hoàn tất", "Trừ phí một lần"],
               ["Chạy lại video đã xong, từ đầu hoặc từ một bước", "Tính như lần chạy mới"],
             ],
@@ -444,6 +452,7 @@ export const docsVi: DocPage[] = [
             rows: [
               ["Tuần đầu", "10 video miễn phí bằng key của Acme — không cần thiết lập"],
               ["Credit miễn phí hằng tuần", "50,000đ mỗi tuần (khoảng 10 video). Đặt lại mỗi tuần, không cộng dồn"],
+              ["Lượt huỷ miễn phí", "2 lần mỗi tuần, đặt lại thứ Hai (giờ Việt Nam), không cộng dồn. Chỉ lần huỷ có phí mới dùng lượt"],
               ["Dung lượng miễn phí", "200MB. Mỗi video lưu 7 ngày. Cần thêm? Mua gói dung lượng (từ 15,000đ / 1GB / 30 ngày); video làm xong khi còn gói được lưu 30 ngày."],
             ],
           },
@@ -546,6 +555,10 @@ export const docsVi: DocPage[] = [
             kind: "qa",
             items: [
               { q: "Chạy lỗi có bị trừ phí không?", a: "Không. Bạn chỉ bị trừ phí khi lần chạy hoàn tất mọi bước và tạo ra video." },
+              {
+                q: "Huỷ lần chạy có bị trừ phí không?",
+                a: "Huỷ trước khi bước AI nào (Nấu các cảnh, Viết lời thoại, Thu giọng đọc) chạy xong, hoặc chạy bằng key của bạn: không mất gì. Với key của Acme, huỷ sau khi đã có bước AI xong thì mất 1,500đ cho mỗi bước AI đã xong, tối đa 4,500đ. Mỗi tuần bạn có 2 lần huỷ như vậy được miễn phí (đặt lại thứ Hai). Nút \"Huỷ lần chạy\" ghi trước số tiền sẽ mất, hoặc \"dùng 1 lượt miễn phí · còn N/2\", và hỏi lại trước khi huỷ.",
+              },
               { q: "Có thể đóng trang khi đang chạy không?", a: "Có. Lần chạy vẫn tiếp tục trên server. Mở Lịch sử bất cứ lúc nào để xem." },
               {
                 q: "Lần chạy dừng vì lỗi, giờ làm gì?",

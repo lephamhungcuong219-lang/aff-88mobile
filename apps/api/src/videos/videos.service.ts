@@ -7,6 +7,7 @@ import { DbService } from "../db/db.service.js";
 import { jobPaths } from "../pipeline/step-commands.js";
 import { reportDurations } from "../runs/final-report.js";
 import { RunsRepository } from "../runs/runs.repository.js";
+import { StepCacheService } from "./step-cache.service.js";
 import { VideoLibraryService, type VideoRow } from "./library.service.js";
 import { bestSuggestion, scoreCombos, type ScoredRun } from "./suggestions.js";
 
@@ -24,6 +25,7 @@ export class VideosService {
     private readonly db: DbService,
     private readonly runs: RunsRepository,
     private readonly library: VideoLibraryService,
+    private readonly stepCache: StepCacheService,
   ) {}
 
   private get sql() {
@@ -140,6 +142,8 @@ export class VideosService {
 
   async adminEvict(awemeId: string): Promise<void> {
     if (!(await this.library.evict(awemeId))) throw new NotFoundException(`Không tìm thấy video ${awemeId}`);
+    // kết quả các bước (cắt cảnh…) của video cũng xoá theo
+    await this.stepCache.evict(awemeId);
   }
 
   private static dto(r: VideoRow & { runs: number; users: number; combos: number }): AdminVideoDto {

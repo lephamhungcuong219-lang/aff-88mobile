@@ -1,6 +1,6 @@
 import { readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { BadRequestException, ConflictException, GoneException, HttpException, HttpStatus, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, GoneException, HttpException, HttpStatus, Inject, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import {
   FINISHED_RUN_STATUSES,
   MAX_VIDEOS_PER_RUN,
@@ -9,6 +9,7 @@ import {
   REPORT_FILE_NAME,
   STEPS,
   GEMINI_PARAM_GROUPS,
+  GEMINI_STEPS,
   isGeminiStep,
   isStepKey,
   stepLabel,
@@ -26,6 +27,7 @@ import {
   type RunQueueDto,
 } from "@media/shared";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
+import { GeminiUsageService } from "../billing/gemini-usage.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { SettingsService } from "../billing/settings.service.js";
 import { StorageService } from "../billing/storage.service.js";
@@ -59,6 +61,7 @@ export class RunsService {
     private readonly storageSvc: StorageService,
     private readonly db: DbService,
     private readonly feedback: FeedbackService,
+    private readonly geminiUsage: GeminiUsageService,
   ) {}
 
   /** Giá trị mặc định của form (định nghĩa trong @media/shared, không đọc từ .env). */
@@ -75,10 +78,10 @@ export class RunsService {
     if (sourceUrl.length > 2000 || !DOUYIN_URL.test(sourceUrl)) {
       throw new BadRequestException("Đường dẫn phải là link video Douyin (douyin.com)");
     }
-    const params = this.checkParams(input.params);
-    await this.refuseBlockedConfig(userId, sourceUrl, params);
-    const keyMode = await this.keyModeFor(userId, input.keyMode);
-    const id = await this.startRun(userId, keyMode, params, { sourceUrl });
+    const params = this.checkParams(input.params, await this.isDev(userId));
+    const probe = await this.probeFor(userId, input.probe);
+    const keyMode = probe ? "acme" : await this.keyModeFor(userId, input.keyMode);
+    const id = await this.startRun(userId, keyMode, params, { sourceUrl, probe });
     return this.get(id, userId);
   }
 
@@ -86,32 +89,22 @@ export class RunsService {
   async rerun(id: number, body: unknown, owner: number): Promise<RunDetailDto> {
     const old = await this.mustGet(id, owner);
     const input = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
-    const params = this.checkParams(input.params ?? old.params);
-    await this.refuseBlockedConfig(owner, old.sourceUrl, params);
-    const keyMode = await this.keyModeFor(owner, input.keyMode ?? old.billing?.keyMode);
-    const newId = await this.startRun(owner, keyMode, params, { sourceUrl: old.sourceUrl });
+    const params = this.checkParams(input.params ?? old.params, await this.isDev(owner));
+    const probe = await this.probeFor(owner, input.probe ?? old.probe);
+    const keyMode = probe ? "acme" : await this.keyModeFor(owner, input.keyMode ?? old.billing?.keyMode);
+    const newId = await this.startRun(owner, keyMode, params, { sourceUrl: old.sourceUrl, probe });
     return this.get(newId, owner);
   }
 
   /**
-   * Chuỗi chạy tiếp của link này đã bị khoá (bước Gemini hết lượt chạy lại) thì không cho chạy lại link với đúng
-   * cấu hình đó: phải đổi ít nhất một tham số ảnh hưởng tới các bước Gemini (GEMINI_PARAM_GROUPS).
+   * Run đo chi phí: chỉ tài khoản có role "dev" được tạo. Dùng key của Acme, không giữ chỗ, không trừ tiền; số đo Gemini
+   * ghi riêng (gemini_usage.probe) và hiện ở trang admin, tab Thu chi AI.
    */
-  private async refuseBlockedConfig(userId: number, sourceUrl: string, params: ParamValues): Promise<void> {
-    const rows = await this.db.sql<{ id: string }[]>`
-      select id from runs where user_id = ${userId} and source_url = ${sourceUrl} and status <> 'success'
-      order by id desc limit 20`;
-    // công tắc tự chạy lại không đổi câu trả lời của Gemini: không tính là cấu hình khác
-    const keys = PARAMS.filter((p) => (GEMINI_PARAM_GROUPS as readonly string[]).includes(p.group) && p.key !== "AI_AUTO_RETRY")
-      .map((p) => p.key);
-    for (const { id } of rows) {
-      const run = await this.repo.get(Number(id));
-      if (!run?.retry.blockedStep) continue;
-      if (keys.every((k) => (run.params[k] ?? null) === (params[k] ?? null))) {
-        throw coded(409, "E_RETRY_SAME_CONFIG",
-          `Link này đã lỗi ${run.retry.limit} lần ở bước "${stepLabel(run.retry.blockedStep)}" với đúng cấu hình này (run #${id}): hãy đổi cấu hình rồi chạy lại`);
-      }
-    }
+  private async probeFor(userId: number, requested: unknown): Promise<boolean> {
+    if (requested !== true) return false;
+    const [row] = await this.db.sql<{ role: string }[]>`select role from users where id = ${userId}`;
+    if (row?.role !== "dev") throw new ForbiddenException("Chỉ tài khoản Dev được tạo run đo chi phí");
+    return true;
   }
 
   /** Key mode của run mới: theo yêu cầu, không thì theo lựa chọn đã lưu của tài khoản. */
@@ -149,7 +142,8 @@ export class RunsService {
     }
     const target = Number(params.REORDER_TARGET_VIDEOS) || 0;
     const maxVideos = target > 0 ? Math.min(target, MAX_VIDEOS_PER_RUN) : MAX_VIDEOS_PER_RUN;
-    const id = await this.billing.reserveAndCreate(userId, keyMode, maxVideos, async (tx, hold) => {
+    // run đo chi phí không giữ chỗ credit (không thu tiền)
+    const id = await this.billing.reserveAndCreate(userId, keyMode, extra.probe ? 0 : maxVideos, async (tx, hold) => {
       // ví đã khoá trong transaction này: hai yêu cầu cùng lúc của một tài khoản không cùng lọt qua giới hạn
       const [row] = await tx<{ n: number; cap: number | null }[]>`
         select (select count(*) from runs where user_id = ${userId} and status in ('queued', 'running'))::int as n,
@@ -222,9 +216,11 @@ export class RunsService {
       }
     }
 
-    const params = this.checkParams(input.params ?? old.params);
-    const keyMode = await this.keyModeFor(owner, input.keyMode ?? old.billing?.keyMode);
+    const params = this.checkParams(input.params ?? old.params, await this.isDev(owner));
+    // chạy tiếp run đo chi phí vẫn là run đo chi phí (cùng chuỗi)
+    const keyMode = old.probe ? "acme" : await this.keyModeFor(owner, input.keyMode ?? old.billing?.keyMode);
     const newId = await this.startRun(owner, keyMode, params, {
+      probe: old.probe,
       sourceUrl: old.sourceUrl,
       context: old.context,
       title: old.title,
@@ -243,9 +239,23 @@ export class RunsService {
     return this.pipeline.queuePosition(id);
   }
 
+  /**
+   * Huỷ run. Người dùng tự huỷ (owner khác null) run dùng key của Acme: ghi lại số bước Gemini của chính run đã xong lúc bấm, để khi run kết
+   * thúc BillingService tính phí huỷ theo đúng số đó (bước xong thêm trong lúc đang dừng không tính). Key riêng của người dùng hoặc admin huỷ: miễn phí.
+   */
   async cancel(id: number, owner: number | null): Promise<RunDetailDto> {
     await this.mustGet(id, owner);
-    if (!(await this.pipeline.cancel(id))) throw new ConflictException("Run này không còn chạy");
+    if (owner !== null) {
+      await this.db.sql`
+        update runs set cancel_gemini_steps = (
+          select count(*)::int from run_steps where run_id = ${id} and step_key = any(${[...GEMINI_STEPS]}::text[]) and status = 'success')
+        where id = ${id} and status in ('queued', 'running') and key_mode = 'acme'`;
+    }
+    if (!(await this.pipeline.cancel(id))) {
+      // run vừa kết thúc trước khi kịp huỷ: bỏ dấu huỷ đã ghi
+      await this.db.sql`update runs set cancel_gemini_steps = null where id = ${id} and status <> 'cancelled'`;
+      throw new ConflictException("Run này không còn chạy");
+    }
     return this.get(id, owner);
   }
 
@@ -383,8 +393,16 @@ export class RunsService {
 
   /** Chi tiết run; trước đó đối chiếu với file thật trên ổ (file có thể bị xoá ngoài app). */
   async get(id: number, owner: number | null): Promise<RunDetailDto> {
-    const run = await this.mustGet(id, owner);
-    return (await this.syncJobFiles(run.jobId)) ? this.mustGet(id, owner) : run;
+    let run = await this.mustGet(id, owner);
+    if (await this.syncJobFiles(run.jobId)) run = await this.mustGet(id, owner);
+    // chi phí AI của run: chỉ admin (owner null) và tài khoản Dev; người dùng thường chỉ thấy số tiền bị trừ
+    if (owner === null || (await this.isDev(owner))) run = { ...run, aiCost: await this.geminiUsage.runCost(id) };
+    return run;
+  }
+
+  private async isDev(userId: number): Promise<boolean> {
+    const [row] = await this.db.sql<{ role: string }[]>`select role from users where id = ${userId}`;
+    return row?.role === "dev";
   }
 
   /**
@@ -484,8 +502,8 @@ export class RunsService {
     return file;
   }
 
-  private checkParams(input: unknown): ParamValues {
-    const { values, issues } = validateParams(input, this.defaults());
+  private checkParams(input: unknown, dev: boolean): ParamValues {
+    const { values, issues } = validateParams(input, this.defaults(), { dev });
     if (issues.length) throw new BadRequestException({ message: "Tham số không hợp lệ", issues });
     return values;
   }

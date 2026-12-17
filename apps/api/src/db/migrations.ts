@@ -420,4 +420,51 @@ export const MIGRATIONS: string[] = [
   `
   alter table runs add column planned_videos int;
   `,
+  // 21: phí huỷ (packages/shared billing.ts CANCEL_FEE_PER_GEMINI_STEP). cancel_gemini_steps: người dùng bấm huỷ, số bước
+  // Gemini của chính run đã xong lúc đó (null: không phải người dùng huỷ). cancel_free: lần huỷ dùng lượt miễn phí của tuần.
+  `
+  alter table runs add column cancel_gemini_steps int, add column cancel_free boolean not null default false;
+  create index runs_cancel_free_idx on runs (user_id, finished_at) where cancel_free;
+  `,
+  // 22: bước lấy kết quả có sẵn trong kho (video gốc, hoặc kết quả bước cố định: videos/step-cache.service.ts).
+  // step_cache: các kết quả bước đã lưu, theo video gốc + biến thể (tham số và mã script ảnh hưởng tới kết quả).
+  `
+  alter table run_steps add column from_cache boolean not null default false;
+  create table step_cache (
+    aweme_id     text not null references videos(aweme_id) on delete cascade,
+    step_key     text not null,
+    variant      text not null,
+    bytes        bigint not null default 0,
+    source_run   bigint,
+    created_at   timestamptz not null default now(),
+    last_used_at timestamptz not null default now(),
+    hits         int not null default 0,
+    primary key (aweme_id, step_key, variant)
+  );
+  `,
+  // 23: lượt dùng Gemini đo thật (packages/shared gemini-usage.ts): một dòng cho mỗi câu trả lời Gemini gửi về, số token
+  // lấy từ dòng `gemini_usage:` của post_process. attempt: lần chạy thứ mấy của bước trong chuỗi chạy tiếp. Chi phí tính
+  // lúc xem theo bảng giá có ngày hiệu lực (app_settings.geminiPrices).
+  // users.role: 'dev' được tạo run đo chi phí (runs.probe: dùng key Acme, không thu tiền, số liệu riêng ở trang admin).
+  `
+  create table gemini_usage (
+    id              bigserial primary key,
+    run_id          bigint references runs(id) on delete set null,
+    step            text not null,
+    attempt         int not null default 1,
+    model           text not null,
+    key_mode        text not null,
+    probe           boolean not null default false,
+    acme_key_id     bigint references acme_keys(id) on delete set null,
+    input_tokens    bigint not null default 0,
+    cached_tokens   bigint not null default 0,
+    output_tokens   bigint not null default 0,
+    thought_tokens  bigint not null default 0,
+    created_at      timestamptz not null default now()
+  );
+  create index gemini_usage_created_idx on gemini_usage (created_at);
+  create index gemini_usage_run_idx on gemini_usage (run_id);
+  alter table users add column role text not null default 'user';
+  alter table runs add column probe boolean not null default false;
+  `,
 ];

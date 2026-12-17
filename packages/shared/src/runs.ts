@@ -45,6 +45,11 @@ export interface RunStepDto {
   attempts: number | null;
   /** Đang xếp hàng chờ suất tài nguyên (CPU, Gemini…) để chạy bước này; null = không chờ. */
   waitingFor: SlotResource | null;
+  /**
+   * Bước không chạy mà lấy kết quả có sẵn trong kho (video gốc đã tải, hoặc kết quả cắt cảnh / nén cảnh / dò caption
+   * của cùng video mà một lần chạy trước đã làm): không phải chờ suất CPU.
+   */
+  fromCache: boolean;
 }
 
 /**
@@ -78,6 +83,8 @@ export interface RunResult {
 export interface RunSummaryDto {
   id: number;
   status: RunStatus;
+  /** Run đo chi phí của tài khoản Dev: dùng key Acme, không thu tiền. */
+  probe: boolean;
   sourceUrl: string;
   jobId: string;
   createdAt: string;
@@ -112,6 +119,20 @@ export interface RunDetailDto extends RunSummaryDto {
   steps: RunStepDto[];
   /** Số lần chạy các bước Gemini trong chuỗi chạy tiếp (retry.ts). */
   retry: RetryInfoDto;
+  /**
+   * Chi phí Gemini đo thật của run (gemini-usage.ts). Chỉ có khi người xem là tài khoản Dev hoặc admin; người dùng
+   * thường không nhận trường này, họ chỉ thấy số tiền bị trừ (billing).
+   */
+  aiCost?: RunAiCostDto;
+}
+
+export interface RunAiCostDto {
+  vnd: number;
+  calls: number;
+  /** Model chưa có giá: phần của chúng chưa tính vào vnd. */
+  unpriced: string[];
+  /** Theo bước và lần chạy thứ mấy trong chuỗi. */
+  steps: { step: StepKey; attempt: number; calls: number; vnd: number }[];
 }
 
 export interface RunListDto {

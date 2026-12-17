@@ -20,10 +20,11 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
-import { storagePlan, type RunStatus, type StoragePlanId } from "@media/shared";
+import { isGeminiPriceStep, storagePlan, type GeminiPrices, type GeminiPriceStep, type RunStatus, type StoragePlanId } from "@media/shared";
 import { AuthService } from "../auth/auth.service.js";
 import { BillingService } from "../billing/billing.service.js";
 import { MAX_PIPELINE_CONCURRENCY, SettingsService } from "../billing/settings.service.js";
+import { GeminiUsageService } from "../billing/gemini-usage.service.js";
 import { clearCookie, clientIp, intOrNull, obj, setCookie } from "../common/http.js";
 import { APP_CONFIG, type AppConfig } from "../config/config.js";
 import { AcmeKeysService } from "../profiles/acme-keys.service.js";
@@ -108,6 +109,7 @@ export class AdminController {
     private readonly settings: SettingsService,
     private readonly profiles: ProfilesService,
     private readonly acmeKeys: AcmeKeysService,
+    private readonly geminiUsage: GeminiUsageService,
     private readonly runs: RunsService,
     private readonly runsRepo: RunsRepository,
     private readonly retention: RetentionService,
@@ -503,18 +505,42 @@ export class AdminController {
 
   /**
    * Body: { acmeMonthlyCap?, acmeKeysPaused?, pipelineConcurrency? (số, 0 = tạm dừng; null = theo server),
-   * unusedScenesPercent? (0–100: % thời lượng video gốc kế hoạch được bỏ sót khi "Dùng hết mọi cảnh"; null = mặc định) }.
+   * unusedScenesPercent? (0–100: % thời lượng video gốc kế hoạch được bỏ sót khi "Dùng hết mọi cảnh"; null = mặc định),
+   *   geminiPrices? ({ model: [{ from, input, output, cachedInput? }] } USD / 1 triệu token: thay cả bảng), usdVnd? }.
    */
   @Put("settings")
   async putSettings(@Body() raw: unknown, @Req() req: Request) {
     const body = obj(raw);
-    const patch: { acmeMonthlyCap?: number; acmeKeysPaused?: boolean; pipelineConcurrency?: number | null; unusedScenesPercent?: number | null } = {};
+    const patch: { acmeMonthlyCap?: number; acmeKeysPaused?: boolean; pipelineConcurrency?: number | null; unusedScenesPercent?: number | null; geminiPrices?: GeminiPrices; usdVnd?: number } = {};
     if (body.unusedScenesPercent !== undefined) {
       const v = body.unusedScenesPercent;
       if (v !== null && (typeof v !== "number" || !Number.isFinite(v) || v < 0 || v > 100)) {
         throw new BadRequestException("unusedScenesPercent phải là số 0–100, hoặc null");
       }
       patch.unusedScenesPercent = v === null ? null : Math.round(v * 10) / 10;
+    }
+    if (body.usdVnd !== undefined) {
+      const rate = intOrNull(body.usdVnd);
+      if (rate === null || rate <= 0) throw new BadRequestException("usdVnd phải là số nguyên > 0");
+      patch.usdVnd = rate;
+    }
+    if (body.geminiPrices !== undefined) {
+      const raw = body.geminiPrices;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new BadRequestException("geminiPrices phải là object { model: [mốc giá] }");
+      const prices: GeminiPrices = {};
+      for (const [model, steps] of Object.entries(raw)) {
+        const name = model.trim();
+        const list: unknown[] = Array.isArray(steps) ? steps : [];
+        if (!/^[\w.\-]{1,100}$/.test(name) || list.length === 0 || list.length > 20 || !list.every(isGeminiPriceStep)) {
+          throw new BadRequestException(`Giá của model "${model}" không hợp lệ`);
+        }
+        const valid = list as GeminiPriceStep[];
+        if (new Set(valid.map((p) => p.from ?? "")).size !== valid.length) throw new BadRequestException(`Model "${model}" có hai mốc giá cùng ngày`);
+        prices[name] = valid
+          .map((p) => ({ from: p.from ?? null, input: p.input, output: p.output, ...(p.cachedInput !== undefined ? { cachedInput: p.cachedInput } : {}) }))
+          .sort((a, b) => (a.from ?? "").localeCompare(b.from ?? ""));
+      }
+      patch.geminiPrices = prices;
     }
     if (body.pipelineConcurrency !== undefined) {
       const n = body.pipelineConcurrency === null ? null : intOrNull(body.pipelineConcurrency);
@@ -534,6 +560,20 @@ export class AdminController {
     // có thể vừa tăng số run chạy cùng lúc: chạy thêm run đang chờ ngay
     if (patch.pipelineConcurrency !== undefined) this.pipeline.enqueue();
     return settings;
+  }
+
+  /** Thu chi theo chuỗi chạy tiếp và chi phí theo lần chạy lại: `?days=30` (1–366). */
+  @Get("economics")
+  economicsReport(@Query("days") days?: string) {
+    const n = intOrNull(days ?? "30");
+    return this.geminiUsage.economics(n === null ? 30 : Math.min(Math.max(n, 1), 366));
+  }
+
+  /** Lượt dùng Gemini đo thật: `?days=30` (1–366). */
+  @Get("gemini-usage")
+  geminiUsageReport(@Query("days") days?: string) {
+    const n = intOrNull(days ?? "30");
+    return this.geminiUsage.report(n === null ? 30 : Math.min(Math.max(n, 1), 366));
   }
 
   // ----- Vận hành: hàng đợi, máy chủ, sự kiện hệ thống -----

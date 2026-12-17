@@ -1,5 +1,14 @@
 import { Injectable } from "@nestjs/common";
-import { ACME_MONTHLY_CAP_DEFAULT } from "@media/shared";
+import {
+  ACME_APIFY_COST_PER_RUN,
+  ACME_MONTHLY_CAP_DEFAULT,
+  DEFAULT_GEMINI_PRICES,
+  DEFAULT_USD_VND,
+  isGeminiPriceStep,
+  sumCostUsd,
+  type AcmeCostBreakdown,
+  type GeminiPrices,
+} from "@media/shared";
 import { vnMonthStart } from "../common/time.js";
 import { DbService } from "../db/db.service.js";
 import { AcmeKeysService } from "../profiles/acme-keys.service.js";
@@ -16,6 +25,10 @@ export interface AppSettings {
    * (bước "Nấu các cảnh", REORDER_UNUSED_OK_PERCENT).
    */
   unusedScenesPercent: number;
+  /** Giá Gemini theo model (USD / 1 triệu token), theo ngày hiệu lực, gộp trên DEFAULT_GEMINI_PRICES. */
+  geminiPrices: GeminiPrices;
+  /** Tỉ giá quy chi phí Gemini (USD) ra đồng. */
+  usdVnd: number;
 }
 
 /** Mặc định của unusedScenesPercent. */
@@ -26,6 +39,8 @@ const DEFAULTS: AppSettings = {
   acmeKeysPaused: false,
   pipelineConcurrency: null,
   unusedScenesPercent: UNUSED_SCENES_PERCENT_DEFAULT,
+  geminiPrices: DEFAULT_GEMINI_PRICES,
+  usdVnd: DEFAULT_USD_VND,
 };
 /** Trần an toàn cho số run chạy cùng lúc đặt từ trang admin. */
 export const MAX_PIPELINE_CONCURRENCY = 32;
@@ -48,6 +63,15 @@ export class SettingsService {
       if (key === "pipelineConcurrency" && typeof value === "number" && Number.isInteger(value) && value >= 0) {
         out.pipelineConcurrency = Math.min(value, MAX_PIPELINE_CONCURRENCY);
       }
+      if (key === "usdVnd" && typeof value === "number" && value > 0) out.usdVnd = value;
+      if (key === "geminiPrices" && value && typeof value === "object" && !Array.isArray(value)) {
+        // admin lưu cả bảng: model có trong bảng đã lưu thay mốc giá mặc định của model đó
+        const prices: GeminiPrices = { ...DEFAULT_GEMINI_PRICES };
+        for (const [model, steps] of Object.entries(value)) {
+          if (Array.isArray(steps) && steps.length > 0 && steps.every(isGeminiPriceStep)) prices[model] = steps;
+        }
+        out.geminiPrices = prices;
+      }
     }
     return out;
   }
@@ -66,11 +90,37 @@ export class SettingsService {
     return this.get();
   }
 
-  /** Chi phí AI ước tính của key Acme từ đầu tháng (giờ VN). */
+  /** Chi phí AI của key Acme từ đầu tháng (giờ VN), đồng. */
   async acmeCostThisMonth(): Promise<number> {
-    const [row] = await this.db.sql<{ n: string | null }[]>`
-      select sum(acme_cost) as n from runs where finished_at >= ${vnMonthStart()}`;
-    return Number(row?.n ?? 0);
+    return (await this.acmeCostBreakdown()).total;
+  }
+
+  /**
+   * Gemini: số token đo thật của mọi lần gọi bằng key Acme trong tháng (cả run lỗi, cả lần tự chạy lại) × giá hiện tại.
+   * Apify: ước tính ACME_APIFY_COST_PER_RUN cho mỗi run key Acme kết thúc trong tháng.
+   * Run kết thúc trong tháng mà không có số đo Gemini (chạy trước khi app đo): dùng acme_cost ước tính cũ.
+   */
+  async acmeCostBreakdown(): Promise<AcmeCostBreakdown> {
+    const from = vnMonthStart();
+    const [settings, days, [runs]] = await Promise.all([
+      this.get(),
+      this.db.sql<{ model: string; day: string; input: string; cached: string; output: string; thoughts: string }[]>`
+        select model, to_char(created_at at time zone 'Asia/Ho_Chi_Minh', 'YYYY-MM-DD') as day,
+          sum(input_tokens) as input, sum(cached_tokens) as cached, sum(output_tokens) as output, sum(thought_tokens) as thoughts
+        from gemini_usage where key_mode = 'acme' and created_at >= ${from} group by 1, 2`,
+      this.db.sql<{ measured: string; legacy: string | null }[]>`
+        select count(*) filter (where exists (select 1 from gemini_usage g where g.run_id = r.id)) as measured,
+          sum(r.acme_cost) filter (where not exists (select 1 from gemini_usage g where g.run_id = r.id)) as legacy
+        from runs r where r.key_mode = 'acme' and r.finished_at >= ${from}`,
+    ]);
+    const { usd, unpriced } = sumCostUsd(
+      days.map((d) => ({ model: d.model, day: d.day, input: Number(d.input), cached: Number(d.cached), output: Number(d.output), thoughts: Number(d.thoughts) })),
+      settings.geminiPrices,
+    );
+    const gemini = Math.round(usd * settings.usdVnd);
+    const apify = Number(runs?.measured ?? 0) * ACME_APIFY_COST_PER_RUN;
+    const legacy = Number(runs?.legacy ?? 0);
+    return { total: gemini + apify + legacy, gemini, apify, legacy, unpriced };
   }
 
   async acmeKeysBusy(): Promise<boolean> {
