@@ -3147,6 +3147,26 @@ input:checked + .radio {
   color: var(--text-strong);
 }
 
+.vo__voice {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.vo__voice b {
+  color: var(--text-primary);
+}
+
+.vo__voice-desc {
+  color: var(--text-tertiary);
+}
+
 .vo__text {
   font-size: 14px;
   line-height: 22px;
@@ -6377,4 +6397,14 @@ a.table__row:hover {
   .spx {
     grid-template-columns: 1fr;
   }
+}
+
+.adm__kv tr.adm__kv-sub td {
+  padding-top: 2px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.adm__kv tr.adm__kv-sub td:first-child {
+  padding-left: 18px;
 }

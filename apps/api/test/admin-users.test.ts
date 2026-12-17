@@ -68,8 +68,16 @@ describe("admin quản lý người dùng", () => {
     assert.equal(granted.body.paid, before.paid + 20000);
     const revoked = await admin.post(`${ADM}/users/${id}/credits`, { pool: "paid", amount: -5000, note: "cấp nhầm" });
     assert.equal(revoked.body.paid, before.paid + 15000);
-    const ledger = (await admin.get(`${ADM}/users/${id}`)).body.ledger;
-    assert.ok(ledger.some((l: { note: string | null }) => l.note === "bù lỗi"));
+    const detail = (await admin.get(`${ADM}/users/${id}`)).body;
+    assert.ok(detail.ledger.some((l: { note: string | null }) => l.note === "bù lỗi"));
+    // credit admin cấp tay tách khỏi tiền tự nạp (wallet.toppedUp chỉ là chuyển khoản)
+    assert.deepEqual(detail.adminCredits, { granted: 20000, revoked: 5000 });
+    assert.equal(detail.paidLeft.admin, 15000, "cấp 20k, thu hồi 5k, chưa tiêu");
+    assert.equal(detail.paidLeft.user + detail.paidLeft.bonus + detail.paidLeft.admin, detail.wallet.paid, "cộng lại đúng số dư");
+    assert.equal(detail.wallet.toppedUp, before.toppedUp, "cấp tay không tính vào tự nạp");
+    const counts = (await admin.get(`${ADM}/overview`)).body.counts;
+    assert.ok(counts.admin_granted >= 20000 && counts.admin_revoked >= 5000, JSON.stringify(counts));
+    assert.equal(counts.paid_left_user + counts.paid_left_bonus + counts.paid_left_admin, counts.paid_balances, JSON.stringify(counts));
 
     assert.equal((await admin.post(`${ADM}/users/${id}/free-videos`, {})).status, 400);
     assert.equal((await admin.post(`${ADM}/users/${id}/free-videos`, { used: 1 })).status, 200);

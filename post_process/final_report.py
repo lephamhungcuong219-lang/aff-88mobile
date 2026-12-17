@@ -134,6 +134,8 @@ def build_report(tts_file: Path, final_dir: Path, prefix: str = "") -> str:
         if planned.get("angle"):
             body.append(f"Nội dung: {planned['angle']}")
         body.append(f"Thời lượng: {seconds(duration)}" + (f", {len(scenes)} cảnh" if scenes else ""))
+        if video.get("voice"):
+            body.append(f"Giọng đọc: {video['voice']}")
         if plan:
             lines, found = overlap_part(index, plans, plan.get("rules") or {})
             body += lines

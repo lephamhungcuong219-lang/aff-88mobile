@@ -12,6 +12,7 @@ import { KEEP_DAYS_FREE, KEEP_DAYS_PACK, money } from "@/lib/pricing";
 import { FeedbackForm, QuickRating } from "./Feedback";
 import { GuideTour, type GuideStep } from "./GuideTour";
 import { ReviewOkIcon } from "./icons";
+import { VOICES } from "@/lib/voices";
 import { enumLabel, labelFor } from "./ProcessSettings";
 import { RunTabs } from "./RunTabs";
 import { RunHeading, RunSkeleton } from "./RunShell";
@@ -402,6 +403,7 @@ export function ResultsPage() {
                     {t.results.voiceover}
                     <CopyButton text={video.transcript} className="btn btn--sm" />
                   </div>
+                  {video.voice && <VoiceChip voice={video.voice} />}
                   <p className="vo__text">{video.transcript}</p>
                   <span className="stat__note">{t.results.checkBefore}</span>
                 </div>
@@ -723,5 +725,22 @@ export function CleanDialog({ run, onClose, onCleaned, onDeleted }: { run: RunDe
         </button>
       </div>
     </Dialog>
+  );
+}
+
+/** Giọng đọc lời thoại của video: tên giọng kèm mô tả ngắn (danh sách giọng ở Cài đặt xử lý). */
+function VoiceChip({ voice }: { voice: string }) {
+  const t = useT();
+  const locale = useLocale();
+  const known = VOICES.find((v) => v.name.toLowerCase() === voice.toLowerCase());
+  return (
+    <span className="vo__voice" data-voice={voice}>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden>
+        <rect x="5.5" y="1.5" width="5" height="8" rx="2.5" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+      {t.results.voice}: <b>{known?.name ?? voice}</b>
+      {known && <span className="vo__voice-desc">· {known[locale]}</span>}
+    </span>
   );
 }

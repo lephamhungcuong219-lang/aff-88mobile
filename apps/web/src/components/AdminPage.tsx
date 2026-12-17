@@ -70,6 +70,10 @@ interface UserDetail {
     freeExhaustedAt: string | null;
   };
   wallet: WalletDto;
+  /** Credit admin cấp / thu hồi tay (tách khỏi tiền người dùng tự nạp). */
+  adminCredits: { granted: number; revoked: number };
+  /** Số dư ngăn đã nạp còn lại theo nguồn (tiêu credit admin cấp trước, rồi thưởng, rồi tiền tự nạp). */
+  paidLeft: { user: number; bonus: number; admin: number };
   keys: ProfileDto;
   sessions: SessionInfo[];
   ledger: (TxDto & { userId: number })[];
@@ -281,14 +285,21 @@ function OverviewTab({ run, openTab }: { run: Runner; openTab: (t: Tab) => void 
     runs_24h: "Run 24 giờ qua",
     legacy_runs: "Run cũ chưa gắn tài khoản",
     pending_orders: "Đơn nạp đang chờ",
-    topped_up: "Tổng đã nạp",
+    topped_up: "Người dùng tự nạp (chuyển khoản)",
+    admin_granted: "Admin đã cấp tay",
+    admin_revoked: "Admin đã thu hồi",
     spent: "Tổng đã tiêu (run + dung lượng)",
-    paid_balances: "Tổng credit đã nạp còn lại",
+    paid_balances: "Credit đã nạp còn lại trong ví",
+    paid_left_user: "↳ do người dùng tự nạp",
+    paid_left_bonus: "↳ thưởng khi nạp",
+    paid_left_admin: "↳ do admin cấp",
     unmatched_payments: "Chuyển khoản không khớp đơn",
     feedback_new: "Phản hồi chưa xem",
     open_incidents: "Sự cố tự phát hiện chưa xử lý",
   };
-  const isMoney = (k: string) => ["topped_up", "spent", "paid_balances"].includes(k);
+  const isMoney = (k: string) => ["topped_up", "admin_granted", "admin_revoked", "spent", "paid_balances", "paid_left_user", "paid_left_bonus", "paid_left_admin"].includes(k);
+  // theo thứ tự nhãn (phần tách số dư nằm ngay dưới tổng), khoá lạ ở cuối
+  const rows = [...Object.keys(label).filter((k) => k in c), ...Object.keys(c).filter((k) => !(k in label))];
   return (
     <div className="adm__grid">
       <section className="adm__card adm__wide adm__card--accent">
@@ -307,10 +318,10 @@ function OverviewTab({ run, openTab }: { run: Runner; openTab: (t: Tab) => void 
         <h3>Số liệu</h3>
         <table className="adm__kv">
           <tbody>
-            {Object.entries(c).map(([k, v]) => (
-              <tr key={k}>
+            {rows.map((k) => (
+              <tr key={k} className={k.startsWith("paid_left_") ? "adm__kv-sub" : undefined}>
                 <td>{label[k] ?? k}</td>
-                <td>{isMoney(k) ? money(v) : v}</td>
+                <td>{isMoney(k) ? money(c[k]!) : c[k]}</td>
               </tr>
             ))}
           </tbody>
@@ -507,11 +518,21 @@ function UserDetailView({ run, id, onBack }: { run: Runner; id: number; onBack: 
         <h3>Ví</h3>
         <table className="adm__kv">
           <tbody>
-            <tr><td>Đã nạp</td><td>{money(w.paid)}</td></tr>
+            <tr><td>Số dư ngăn đã nạp</td><td>{money(w.paid)}</td></tr>
+            <tr className="adm__kv-sub"><td>↳ do người dùng tự nạp</td><td>{money(d.paidLeft.user)}</td></tr>
+            {d.paidLeft.bonus > 0 && <tr className="adm__kv-sub"><td>↳ thưởng khi nạp</td><td>{money(d.paidLeft.bonus)}</td></tr>}
+            <tr className="adm__kv-sub"><td>↳ do admin cấp</td><td>{money(d.paidLeft.admin)}</td></tr>
             <tr><td>Miễn phí (tuần này)</td><td>{money(w.free)}</td></tr>
             <tr><td>Đang giữ chỗ</td><td>{money(w.held)}</td></tr>
             <tr><td>Dùng được</td><td>{money(w.available)}</td></tr>
-            <tr><td>Tổng đã nạp</td><td>{money(w.toppedUp)}</td></tr>
+            <tr><td>Tự nạp (chuyển khoản)</td><td>{money(w.toppedUp)}</td></tr>
+            <tr>
+              <td>Admin đã cấp tay</td>
+              <td>
+                {money(d.adminCredits.granted)}
+                {d.adminCredits.revoked > 0 && <span className="adm__muted"> · đã thu hồi {money(d.adminCredits.revoked)}</span>}
+              </td>
+            </tr>
             <tr><td>Tuần đầu</td><td>{w.inFirstWeek ? `còn ${w.freeVideosLeft}/${w.freeVideosTotal} video, hết ${when(w.firstWeekEndsAt)}` : "đã hết"}</td></tr>
             <tr><td>Dung lượng</td><td>{fileSize(w.storage.usedBytes)} / {fileSize(w.storage.quotaBytes)} · giữ {w.storage.keepDays} ngày</td></tr>
             <tr>

@@ -558,6 +558,7 @@ const en = {
     overlapLimit: (s: string) => `limit ${s} s`,
     overlapVideo: (n: number) => `Video ${n}`,
     voiceover: "Voiceover & subtitles (AI-written)",
+    voice: "Voice",
     checkBefore: "Check numbers and product names before posting.",
     reviewOk: "The report has no warnings for this video.",
     guideStep: (i: number, n: number) => `${i}/${n}`,

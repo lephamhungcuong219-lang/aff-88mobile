@@ -8,6 +8,7 @@ import { bestSuggestion, isFitFailure, scoreCombos } from "../src/videos/suggest
 import { parseReport, reportDurations } from "../src/runs/final-report.js";
 import { cleanableEntries, removeAll, sizeOf } from "../src/runs/job-files.js";
 import { jobPaths, paramEnv, scriptCommand } from "../src/pipeline/step-commands.js";
+import { paidSources } from "../src/billing/paid-sources.js";
 
 const LINE = "=".repeat(60);
 
@@ -22,6 +23,7 @@ describe("đọc báo cáo stats.txt (final-report)", () => {
       "Tiêu đề gợi ý (do AI viết): Tiêu đề một",
       "Nội dung: Góc thử",
       "Thời lượng: 18,0 giây, 10 cảnh",
+      "Giọng đọc: Charon",
       "",
       "Lời thoại (do AI viết, kiểm tra số liệu và tên sản phẩm trước khi đăng):",
       "  Câu một.",
@@ -48,6 +50,7 @@ describe("đọc báo cáo stats.txt (final-report)", () => {
     assert.equal(v1!.angle, "Góc thử");
     assert.equal(v1!.durationText, "18,0 giây, 10 cảnh");
     assert.equal(v1!.transcript, "Câu một. Câu hai.");
+    assert.equal(v1!.voice, "Charon");
     assert.equal(v1!.sourceOverlapS, 2.83);
     assert.deepEqual(v1!.videoOverlaps, [{ index: 2, seconds: 1.5 }], "dòng không đọc được số bị bỏ qua");
     assert.deepEqual(v1!.warnings, ["Đoạn giống hệt video gốc dài 7 giây."]);
@@ -55,6 +58,7 @@ describe("đọc báo cáo stats.txt (final-report)", () => {
     assert.equal(v2!.file, null, "(chưa có file) = không có file");
     assert.equal(v2!.durationText, null, "trường trống = null");
     assert.equal(v2!.transcript, null);
+    assert.equal(v2!.voice, null, "báo cáo cũ không có dòng giọng đọc");
     assert.equal(v2!.sourceOverlapS, null);
     assert.deepEqual(v2!.warnings, []);
   });
@@ -264,3 +268,34 @@ describe("cấu hình nhẹ hơn sau khi bước Gemini hết lượt (lighterPa
   });
 });
 
+describe("số dư đã nạp còn lại theo nguồn (paid-sources)", () => {
+  const row = (kind: string, paid_delta: number, extra: { actor?: string; bonus?: number } = {}) => ({
+    kind,
+    paid_delta,
+    actor: extra.actor ?? "system",
+    meta: extra.bonus !== undefined ? { bonus: extra.bonus } : {},
+  });
+
+  it("tiêu credit admin cấp trước, rồi thưởng, rồi tiền tự nạp", () => {
+    const rows = [
+      row("topup", 120_000, { bonus: 20_000 }),
+      row("adjust", 50_000, { actor: "admin" }),
+      row("run", -60_000),
+    ];
+    assert.deepEqual(paidSources(rows), { user: 100_000, bonus: 10_000, admin: 0 });
+    assert.deepEqual(paidSources([...rows, row("run", -30_000)]), { user: 80_000, bonus: 0, admin: 0 });
+  });
+
+  it("hoàn tiền trả cho tiền tự nạp trước, mỗi nguồn không vượt số đã tiêu", () => {
+    const rows = [row("topup", 100_000), row("adjust", 50_000, { actor: "admin" }), row("run", -70_000), row("refund", 40_000)];
+    // tiêu 50k admin + 20k tự nạp; hoàn 40k: 20k về tự nạp, 20k về admin
+    assert.deepEqual(paidSources(rows), { user: 100_000, bonus: 0, admin: 20_000 });
+  });
+
+  it("admin thu hồi trừ vào credit admin; số dư lệch sổ dồn vào tiền tự nạp", () => {
+    const rows = [row("topup", 100_000), row("adjust", 20_000, { actor: "admin" }), row("adjust", -5_000, { actor: "admin" })];
+    assert.deepEqual(paidSources(rows), { user: 100_000, bonus: 0, admin: 15_000 });
+    assert.deepEqual(paidSources(rows, 125_000), { user: 110_000, bonus: 0, admin: 15_000 });
+    assert.deepEqual(paidSources(rows, 10_000), { user: 0, bonus: 0, admin: 10_000 }, "không nguồn nào âm");
+  });
+});

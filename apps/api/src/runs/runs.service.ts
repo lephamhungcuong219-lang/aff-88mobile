@@ -350,6 +350,7 @@ export class RunsService {
         angle: info?.angle ?? null,
         durationText: info?.durationText ?? null,
         transcript: info?.transcript ?? null,
+        voice: info?.voice ?? null,
         warnings: info?.warnings ?? [],
         sourceOverlapS: info?.sourceOverlapS ?? null,
         videoOverlaps: info?.videoOverlaps ?? [],
@@ -368,12 +369,18 @@ export class RunsService {
         angle: s.angle,
         durationText: s.durationText,
         transcript: s.transcript,
+        voice: s.voice,
         warnings: s.warnings,
         sourceOverlapS: s.sourceOverlapS,
         videoOverlaps: s.videoOverlaps,
       });
     }
     videos.sort((a, b) => (a.index ?? Infinity) - (b.index ?? Infinity) || naturalOrder(a.name, b.name));
+    // báo cáo cũ chưa ghi giọng đọc: lấy từ tts.json nếu file thành phần còn
+    if (videos.some((v) => v.transcript && !v.voice)) {
+      const voices = await ttsVoices(this.jobDir(run.jobId));
+      for (const v of videos) if (!v.voice && v.index !== null) v.voice = voices.get(v.index) ?? null;
+    }
     // Thiếu file final là lỗi hệ thống: tự ghi nhận sự cố (mỗi run một lần) để Acme xử lý dù người dùng chưa báo
     const missing = videos.filter((v) => v.missing).map((v) => v.index);
     if (missing.length) {
@@ -549,4 +556,23 @@ function naturalOrder(a: string, b: string): number {
 /** Lỗi HTTP kèm mã (`code`) để giao diện hiện đúng thông báo. */
 function coded(status: number, code: string, message: string, extra: Record<string, unknown> = {}): HttpException {
   return new HttpException({ statusCode: status, code, message, ...extra }, status as HttpStatus);
+}
+
+/** Giọng đọc của từng video theo temp/<mã video>/tts.json (gemini_tts.py); rỗng khi file thành phần đã bị dọn. */
+async function ttsVoices(jobDir: string): Promise<Map<number, string>> {
+  const voices = new Map<number, string>();
+  const temp = path.join(jobDir, "temp");
+  for (const folder of await readdir(temp).catch(() => [] as string[])) {
+    const raw = await readFile(path.join(temp, folder, "tts.json"), "utf8").catch(() => null);
+    if (!raw) continue;
+    try {
+      const data = JSON.parse(raw.replace(/^\uFEFF/, "")) as { videos?: { video_index?: unknown; voice?: unknown }[] };
+      for (const v of data.videos ?? []) {
+        if (typeof v.video_index === "number" && typeof v.voice === "string" && v.voice) voices.set(v.video_index, v.voice);
+      }
+    } catch {
+      /* file hỏng: bỏ qua */
+    }
+  }
+  return voices;
 }

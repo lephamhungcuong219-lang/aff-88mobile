@@ -9,6 +9,8 @@ export interface ReportVideo {
   angle: string | null;
   durationText: string | null;
   transcript: string | null;
+  /** "Giọng đọc:" (báo cáo cũ không có dòng này). */
+  voice: string | null;
   warnings: string[];
   /** "Đoạn trùng dài nhất với video gốc", giây. */
   sourceOverlapS: number | null;
@@ -61,6 +63,7 @@ export function parseReport(text: string): ReportVideo[] {
       angle: value("Nội dung:"),
       durationText: value("Thời lượng:"),
       transcript: indented("Lời thoại").join(" ") || null,
+      voice: value("Giọng đọc:"),
       warnings: indented("CẦN XEM LẠI:").map((w) => w.replace(/^-\s*/, "")),
       sourceOverlapS: seconds(value("Đoạn trùng dài nhất với video gốc:")),
       videoOverlaps: indented("Đoạn trùng dài nhất với các video khác:").flatMap((line) => {

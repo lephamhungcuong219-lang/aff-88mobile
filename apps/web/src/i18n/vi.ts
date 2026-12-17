@@ -537,6 +537,7 @@ const vi: Dict = {
     overlapLimit: (s: string) => `tối đa ${s} giây`,
     overlapVideo: (n: number) => `Video ${n}`,
     voiceover: "Lời thoại & phụ đề (AI viết)",
+    voice: "Giọng đọc",
     checkBefore: "Kiểm tra số liệu và tên sản phẩm trước khi đăng.",
     reviewOk: "Báo cáo không có cảnh báo cho video này.",
     guideStep: (i: number, n: number) => `${i}/${n}`,

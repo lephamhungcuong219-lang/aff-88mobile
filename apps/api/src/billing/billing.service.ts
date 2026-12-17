@@ -43,6 +43,7 @@ import { addDays, vnNextWeekStart, vnWeekStart } from "../common/time.js";
 import { DbService } from "../db/db.service.js";
 import { SettingsService } from "./settings.service.js";
 import { StorageService } from "./storage.service.js";
+import { paidSources, type PaidLedgerRow, type PaidSources } from "./paid-sources.js";
 
 type Tx = TransactionSql<Record<string, never>>;
 export type Actor = "system" | "user" | "admin";
@@ -608,6 +609,26 @@ export class BillingService {
   }
 
   // ----- Admin -----
+
+  /** Số dư ngăn đã nạp còn lại tách theo nguồn (xem paid-sources.ts); không truyền userId = cộng mọi ví. */
+  async paidSourcesLeft(userId?: number): Promise<PaidSources> {
+    const where = userId === undefined ? this.sql`true` : this.sql`user_id = ${userId}`;
+    const rows = await this.sql<(PaidLedgerRow & { user_id: string })[]>`
+      select user_id, kind, paid_delta::float8 as paid_delta, actor, meta from ledger
+      where paid_delta <> 0 and ${where} order by user_id, id`;
+    const balances = await this.sql<{ user_id: string; paid_balance: string }[]>`
+      select user_id, paid_balance from wallets where ${where}`;
+    const byUser = new Map<string, PaidLedgerRow[]>();
+    for (const r of rows) byUser.set(r.user_id, [...(byUser.get(r.user_id) ?? []), r]);
+    const total: PaidSources = { user: 0, bonus: 0, admin: 0 };
+    for (const b of balances) {
+      const left = paidSources(byUser.get(b.user_id) ?? [], Number(b.paid_balance));
+      total.user += left.user;
+      total.bonus += left.bonus;
+      total.admin += left.admin;
+    }
+    return total;
+  }
 
   /** Cấp (+) hoặc thu hồi (−) credit ở một ngăn. Không cho âm. */
   async adjust(userId: number, pool: "paid" | "free", amount: number, note: string): Promise<WalletDto> {

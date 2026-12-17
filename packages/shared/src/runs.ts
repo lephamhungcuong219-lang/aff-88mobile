@@ -182,6 +182,8 @@ export interface FinalVideoDto {
   durationText: string | null;
   /** Lời thoại / phụ đề. */
   transcript: string | null;
+  /** Giọng đọc lời thoại (tên giọng Gemini TTS, vd. "Charon"); null khi không biết (run cũ đã dọn file thành phần). */
+  voice: string | null;
   /** Các điểm "CẦN XEM LẠI" trong báo cáo. */
   warnings: string[];
   /** Đoạn trùng dài nhất với video gốc (giây); null khi báo cáo không có. */

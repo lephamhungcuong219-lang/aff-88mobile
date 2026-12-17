@@ -503,7 +503,7 @@ export class FakeApi {
       if (sub === "/session" || sub === "/login" || sub === "/logout") return json({ ok: true });
       if (sub === "/overview") {
         return json({
-          counts: { users: 1, runs: this.runs.size, active_runs: 1, feedback_new: this.feedbackStats().new, open_incidents: this.feedbackStats().openIncidents },
+          counts: { users: 1, runs: this.runs.size, active_runs: 1, paid_balances: 100_000, paid_left_user: 60_000, paid_left_bonus: 0, paid_left_admin: 40_000, feedback_new: this.feedbackStats().new, open_incidents: this.feedbackStats().openIncidents },
           acme: { costThisMonth: { total: 120_000, gemini: 100_000, apify: 2_000, legacy: 18_000, unpriced: [] }, busy: false, acmeMonthlyCap: 2_000_000, acmeKeysPaused: false, geminiPrices: { "gemini-3.8-flash": { input: 0.75, output: 3.75, cachedInput: 0.075 } }, usdVnd: 26_000 },
         });
       }
@@ -610,6 +610,8 @@ export class FakeApi {
         return json({
           user: { ...me.user, status: "active", note: null, lastSeenAt: NOW, termsAcceptedAt: NOW, maxActiveRuns: this.userMaxActiveRuns, maxActiveRunsDefault: 2, internal: this.userInternal, freeExhaustedAt: null },
           wallet: me.wallet,
+          adminCredits: { granted: 50_000, revoked: 10_000 },
+          paidLeft: { user: 60_000, bonus: 0, admin: 40_000 },
           keys: this.profile(),
           sessions: [],
           ledger: [],
@@ -898,6 +900,7 @@ function video(index: number, sourceOverlapS: number, videoOverlaps: [number, nu
     angle: "Góc nội dung thử",
     durationText: "18,0 giây, 10 cảnh",
     transcript: "Lời thoại thử.",
+    voice: index === 2 ? "Zephyr" : "Charon",
     warnings: sourceOverlapS > LIMIT ? [`Đoạn giống hệt video gốc dài ${sourceOverlapS} giây ở 0:02–0:06, quá mức cho phép ${LIMIT} giây.`] : [],
     sourceOverlapS,
     videoOverlaps: videoOverlaps.map(([i, seconds]) => ({ index: i, seconds })),

@@ -49,14 +49,24 @@ export class AdminService {
         (select count(*) from runs where user_id is null) as legacy_runs,
         (select count(*) from topup_orders where status = 'pending') as pending_orders,
         (select coalesce(sum(amount), 0) from topup_orders where status = 'paid') as topped_up,
+        (select coalesce(sum(paid_delta + free_delta), 0) from ledger
+          where kind = 'adjust' and actor = 'admin' and paid_delta + free_delta > 0) as admin_granted,
+        (select coalesce(sum(-(paid_delta + free_delta)), 0) from ledger
+          where kind = 'adjust' and actor = 'admin' and paid_delta + free_delta < 0) as admin_revoked,
         (select coalesce(sum(-(paid_delta + free_delta)), 0) from ledger where kind in ('run', 'storage')) as spent,
         (select coalesce(sum(paid_balance), 0) from wallets) as paid_balances,
         (select count(*) from payment_events where status = 'unmatched') as unmatched_payments,
         (select count(*) from feedback where status = 'new') as feedback_new,
         (select count(*) from run_incidents where resolved_at is null) as open_incidents`;
     const settings = await this.settings.get();
+    const left = await this.billing.paidSourcesLeft();
     return {
-      counts: Object.fromEntries(Object.entries(counts ?? {}).map(([k, v]) => [k, Number(v ?? 0)])),
+      counts: {
+        ...Object.fromEntries(Object.entries(counts ?? {}).map(([k, v]) => [k, Number(v ?? 0)])),
+        paid_left_user: left.user,
+        paid_left_bonus: left.bonus,
+        paid_left_admin: left.admin,
+      },
       acme: { costThisMonth: await this.settings.acmeCostBreakdown(), busy: await this.settings.acmeKeysBusy(), ...settings },
     };
   }
@@ -103,7 +113,14 @@ export class AdminService {
     const row = await this.userRow(id);
     const sessions = await this.sql<SessionRow[]>`
       select * from sessions where user_id = ${id} order by created_at desc limit 30`;
+    // credit admin cấp / thu hồi tay (Cấp credit), tách khỏi tiền người dùng tự nạp (wallet.toppedUp)
+    const [grants] = await this.sql<{ granted: string; revoked: string }[]>`
+      select coalesce(sum(paid_delta + free_delta) filter (where paid_delta + free_delta > 0), 0) as granted,
+             coalesce(sum(-(paid_delta + free_delta)) filter (where paid_delta + free_delta < 0), 0) as revoked
+      from ledger where user_id = ${id} and kind = 'adjust' and actor = 'admin'`;
     return {
+      adminCredits: { granted: Number(grants?.granted ?? 0), revoked: Number(grants?.revoked ?? 0) },
+      paidLeft: await this.billing.paidSourcesLeft(id),
       user: {
         ...AuthService.dto(row),
         status: row.status,
